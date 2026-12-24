@@ -1,0 +1,583 @@
+# MLBB Draft — Control Panel & OBS Overlays
+
+A complete rewrite of the Mobile Legends: Bang Bang tournament draft tool in Go: a live
+pick/ban draft engine, an admin control panel, and two OBS-ready browser sources
+(broadcast display and loading screen).
+
+- **One static binary** (`CGO_ENABLED=0`) with the web UI embedded — no Node.js, no
+  Python, no database, no npm, no runtime CDN.
+- **Server-driven live state** over Server-Sent Events, so the admin panel and every OBS
+  overlay stay in sync without polling.
+- **Local assets only**: uploads, downloads and migrated images are validated, resized
+  and stored content-addressed under `DATA_DIR/assets`.
+- **Stdlib-first Go 1.22+** (`net/http` method+path routing, `encoding/json`, `embed`,
+  `log/slog`, `context`, `os/signal`); the only dependency is `golang.org/x/image`.
+
+---
+
+## Quick start
+
+Requires Go 1.22 or newer.
+
+```bash
+# Build a single static binary into bin/
+make build          # or: CGO_ENABLED=0 go build -o bin/mlbb-draft ./cmd/mlbb-draft
+
+# Run the server (state and assets live in ./data by default)
+./bin/mlbb-draft serve
+# or directly: go run ./cmd/mlbb-draft serve
+```
+
+Open:
+
+| URL | What it is |
+| --- | --- |
+| `http://localhost:3000/` | Admin control panel |
+| `http://localhost:3000/display` | 1920×1080 broadcast display overlay (OBS browser source) |
+| `http://localhost:3000/loading` | 1920×1080 loading screen overlay (OBS browser source) |
+| `http://localhost:3000/healthz` | Health check (`ok`) |
+
+On Windows without `make`, use the `go build` / `go run` commands shown above.
+
+### Environment (`serve`)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP listen port. |
+| `DATA_DIR` | `./data` | Directory for `state.json`, `heroes.json`, `spells.json` and `assets/`. Created and seeded on first start. |
+| `ADMIN_TOKEN` | *(empty)* | When set, the admin panel, admin API, backup and restore require logging in at `/login` with this token. When empty, the admin side is open — the server logs a warning. |
+| `MAX_UPLOAD_MB` | `5` | Upload / image-import size limit in MiB (also caps portraits fetched by `import-heroes`). |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `KEEP_ORIGINALS` | `false` | Keep raw uploads in `assets/originals/`. |
+| `MLBB_API_APP_ID`, `MLBB_API_SOURCE_IDS`, `MLBB_API_AUTHORIZATION` | *(empty)* | Official hero feed credentials (see *Hero import / sync*). Without them the Fandom wiki is used. |
+| `MLBB_FANDOM_BASE_URL` | `https://mobile-legends.fandom.com` | Override the fallback wiki. |
+| `AUTO_IMPORT_HEROES` | `false` | Import new heroes automatically after a check. |
+
+> **Set `ADMIN_TOKEN` whenever the port is reachable by anyone else.** Overlays
+> (`/display`, `/loading`) and their read-only data (`/api/state`, `/api/heroes`,
+> `/api/spells`, `/api/events`) stay public so OBS or other machines can display them
+> without credentials. For internet exposure put the server behind an HTTPS reverse
+> proxy.
+
+---
+
+## What is included
+
+### Draft engine
+
+- **Presets:** *Ranked* (10 alternating bans, 10 snake picks, 1 swap step — 21 steps),
+  *Tournament (MPL)* (3 bans each, 6 picks, 2 bans each, 4 picks, swap — 21 steps) and
+  *Legacy 20* (the old production order, no swap).
+- **Custom ban/pick order** editor (add/remove/move/edit steps, up to any length) —
+  editable only while the draft is idle.
+- **Timers & rules:** ban, pick, swap, preparation and overtime timers (0 disables a
+  timer; each up to 86 400 s). Optional preparation countdown before the first ban/pick.
+  Sound alerts, warning threshold (≤ 10 s) and critical threshold (≤ 5 s). On step
+  timeout: **auto-advance** off pauses the clock, on either skips the step or picks a
+  random unused hero (`skip` / `random`). Overtime grants each side extra time on their
+  own steps and shows a `+OT` badge on the overlay.
+- **Live control:** Start, Pause, Resume, Skip step, Undo last action, Reset draft.
+- **Quick Ban / Pick:** click a hero to apply it to the live step, or use manual override
+  modes (Ban blue/red, Pick blue/red) that do not advance the draft.
+- **Swap phase:** after the pick steps, swap any two of the five picks per team, then
+  finish the swap phase. Supports undo.
+- **Undo** reverts picks, bans, skips, manual actions, swaps and the swap-phase finish.
+
+### Admin control panel (`/`)
+
+- **Draft Control:** live status, timer, phase/step progress, live board of bans/picks
+  per team, quick ban/pick grid with role filters, search and sorting.
+- **Timer & Rules:** all five timers, auto-advance, sound alerts, warning (≤ 10 s) and
+  critical (≤ 5 s) thresholds, and the timeout action (`skip` / `random`).
+- **Ban/Pick Order:** presets plus a custom sequence editor.
+- **Teams (Blue / Red):** team name, short code, score, logo upload/remove, and five
+  players per team (name, role, battle spell, photo upload/remove).
+- **Hero Pool:** add/edit/delete heroes with portrait upload or image URL, crop focus
+  (X/Y, applied as `object-position` on the overlays), role, secondary role, tier and
+  lanes; search, role filter and A–Z / by-ID sorting.
+- **Spell Pool:** add/edit/delete battle spells with icon upload/URL, and reorder them.
+- **Tournament Info:** tournament name, stage, match, best-of and date.
+- **Display Settings:** toggle player names, hero roles, team logos, scores, hex
+  background and draft order on the overlays; copy the OBS display and loading URLs.
+- **Data & Backup:** download a `.zip` backup, restore from a backup, session statistics.
+
+The panel is framework-free: every dynamic value is written with `textContent` or
+`createElement` (never HTML strings), and every change is confirmed by the server's
+revision counter and the SSE stream.
+
+### OBS overlays
+
+Create two **Browser Sources** at **1920×1080** (no custom CSS needed):
+
+- `http://<server>:3000/display` — broadcast display: team names, codes, logos, scores,
+  tournament footer, timer digits and bar, the acting team's action label
+  ("BAN", "PICK 1 OF 2"), the animated active-side chevrons, pick/ban slots with the
+  next-to-fill highlight, battle spell icons and the optional draft order panel.
+- `http://<server>:3000/loading` — loading screen: team headers with logos, `VS`, five
+  player cards per side with the cropped hero portrait, battle spell icon, player photo
+  and name. Missing images fall back to initials/placeholders, never to remote assets.
+
+Both pages preload and decode every hero avatar and portrait (plus team logos and spell
+icons) referenced by the current state before showing them, keep their own local
+countdown synced to the server clock, and update in place over SSE. When the admin swaps
+sides they slide across and cross-fade in about 500 ms without ever flashing empty.
+
+JavaScript payloads are kept small (under 40 KB per page including the shared script) and
+there are no external fonts, scripts or images.
+
+#### What may appear on air (broadcast-safe vs operator-only)
+
+By construction — the overlay scripts contain no render code for the operator
+elements — `/display` and `/loading` only ever show broadcast information.
+
+| Broadcast-safe (stays on air) | Operator-only (never on `/display` or `/loading`) |
+| --- | --- |
+| Timer digits and bar | `PAUSED` text or banner (unless the *Pause indicator* toggle is on) |
+| Active-side chevrons (section E) | `TURN x/y`, `STEP x/y` counters |
+| Action label for the acting team ("BAN", "PICK 1 OF 2") | `LIVE` / connection badge, `READY` / `WAITING TO START` |
+| Prep countdown labelled `DRAFT STARTS IN` | Error messages and toasts |
+| Tournament name, stage and game (footer) | Undo / skip / timeout internals |
+| Team names, logos, scores | Draft order (optional panel the operator may enable) |
+| Bans, picks, player names, battle spells | |
+
+Pausing freezes the timer digits and bar silently and stops the chevron animation at
+medium brightness. There is no text — unless the admin turns on **Display Settings →
+Show on stream → Pause indicator**, which shows a subtle `PAUSED` mark. Idle and
+completed drafts show `--` with no chevrons.
+
+#### Active-side chevrons
+
+The 5-chevron indicator flanks the timer on the acting team's side (blue left pointing
+left, red right pointing right; both on the swap turn). Each chevron is an inline-SVG
+styled angular arrowhead that fades `0.15 → 1 → 0.15` while sliding ~14 px toward the
+team, offset 120 ms apart on a 1.2 s loop. At ≤ 10 s the cycle speeds to 0.8 s (orange),
+at ≤ 5 s to 0.5 s (red), matching the timer's warning settings. Only `transform` and
+`opacity` animate. The pointing direction lives in one CSS custom property
+(`--chev-dir`); the *Chevrons point to centre* toggle mirrors both clusters.
+
+---
+
+## Swap Sides & Next Game
+
+In a best-of series the teams alternate sides every game.
+
+- **Swap Sides** (Draft Control, or on either team page) opens a confirm dialog styled
+  like the pick-confirm dialog (Enter confirms, Esc cancels) with two checkboxes, both on
+  by default: *Move scores with the teams* and *Move players and photos with the teams*.
+  The team name, short code, logo, players (name, role, photo, default spell) and score
+  move as one unit. A toast with an **Undo** action stays for 10 seconds.
+- Swapping is only allowed while the draft is idle (no bans or picks locked). In any other
+  state the API returns `409 {"code":"DRAFT_IN_PROGRESS"}` and the button is disabled with
+  the hint *Reset the draft first*.
+- **Next Game** asks *Who won?* (Blue / Red / No result), *Swap sides* (default on) and
+  *Increment game number* (default on, "Game 2" → "Game 3"). Confirming adds a point to
+  the winner, swaps sides if ticked, updates the match label and resets the draft — all in
+  one atomic action.
+
+---
+
+## Hero import / sync from official sources
+
+Hero data (images, names, roles, lanes and extra info) can be pulled from the official
+Mobile Legends site instead of uploading everything by hand.
+
+- **Official (primary)**: the JSON API behind `https://www.mobilelegends.com/hero`
+  (`api.gms.moontontech.com/api/gms/source/<appId>/<sourceId>`).
+- **Fandom (fallback)**: the public MediaWiki API of the Mobile Legends wiki. The list
+  page only transcludes a template, so the adapter follows it to the rendered hero table
+  and reads name, icon, roles and lane recommendations.
+- **Manual**: the existing upload form stays.
+
+### Copying the official credentials
+
+The official appId, sourceId and authorization value rotate, so they are configuration
+and never compiled in:
+
+1. Open <https://www.mobilelegends.com/hero> in Chrome and open DevTools → **Network**.
+2. Reload the page and filter for `gms/source`.
+3. Open that request: the URL ends in `/api/gms/source/<appId>/<sourceId>`, and the
+   request headers contain `authorization`, `x-appid` and `x-actid` (actid = sourceId).
+4. Copy them into the environment:
+
+   ```bash
+   export MLBB_API_APP_ID='<appId>'
+   export MLBB_API_SOURCE_IDS='<sourceId>'
+   export MLBB_API_AUTHORIZATION='<authorization header value>'
+   ```
+
+Without those values the Fandom wiki is used automatically. The list response is parsed
+loosely: `hero_id`, `hero.data.name`, `hero.data.smallmap` (protocol-relative URLs are
+upgraded to HTTPS), `hero.data.sortid[].data.sort_title` (role) and
+`hero.data.roadsort[].data.road_sort_title` (lane) are mapped when present; the empty
+`""` placeholders the live API appends to tag arrays are skipped; any large portrait
+field (`cover`, `large_map`, `splash`) becomes the portrait variant. Unknown extra fields
+are kept in `Hero.Info` and shown read-only on the hero editor.
+
+### Bundled offline artwork (no credentials needed)
+
+The app ships the hero portraits, the battle-spell icons and a set of default
+player cutouts (taken from the operator's own art folders) under
+`web/site/seed/`. On the first start of a fresh data directory they are imported
+into `DATA_DIR/assets` (already optimised: ~3.5 MB total), so every hero, spell
+and player shows real art with **no network access and no MLBB credentials**.
+The same files stay available read-only under `/seed/…`. Replace any of them
+with the hero editor or the team pages whenever you have your own photos.
+
+### Two image variants
+
+Each hero keeps an **avatar** (small square icon: hero grid, ban slots, confirm dialog)
+and a **portrait** (large art: pick slots, loading screen). If the source only provides
+one image it is used for both. Both honor the admin's `cropX/cropY` (object-position).
+A hero imported without a confirmed tier gets tier `B` plus a visible *needs tier* marker.
+
+### Sync Heroes (admin → Hero Pool)
+
+**Sync Heroes** opens a modal: choose *Official* or *Fandom* (the default when the
+official credentials are missing — no key needed), press **Check for updates**
+(a background job with a progress bar; `POST /api/heroes/sync` returns a job id, polled
+with `GET /api/jobs/{id}` or watched through SSE `job` events) and review the diff tabs
+**New** (checked by default), **Updated**, **Unchanged** and **Local-only**. *Import
+selected* downloads and compresses the images and adds or updates the heroes.
+"Import selected" only applies the rows you tick in the current tab: it adds new heroes,
+applies changed roles/lanes/images, and rows in *Unchanged* or *Local-only* are never
+touched. Hero art itself is already bundled offline (see below), so syncing is only for
+new heroes or fresher artwork.
+
+Hand edits are tracked in `Hero.Edited` (`role`, `tier`, `crop`, `img`, …) and are never
+overwritten unless *Overwrite my edits* is ticked. On startup and every 24 h the source is
+checked in the background (non-blocking, failure-tolerant) and the admin header shows
+*N new heroes available*; nothing is imported automatically unless
+`AUTO_IMPORT_HEROES=true`.
+
+Command line:
+
+```bash
+mlbb-draft import-heroes --source official|fandom [--dry-run] [--force]
+mlbb-draft import-heroes --file roster.json      # offline import of a local file
+```
+
+### Network hygiene (every download the app makes)
+
+A descriptive `User-Agent`; HTTPS only; at most 3 redirects; a 15 s timeout; up to 3
+attempts with exponential backoff; a 10 MB size cap; a content-type sniff; a global
+concurrency limit of 4; and SSRF protection that rejects loopback, private, link-local and
+other non-global addresses (re-checked on the resolved IP so DNS rebinding cannot reach an
+internal host). Images already stored (same URL or same SHA-256) are not downloaded
+again. Nothing is ever hotlinked: everything is saved locally, and if the network is down
+the app keeps working from the local catalog.
+
+> **Usage rights.** Hero art belongs to its owner (Moonton). It is bundled/downloaded only
+> to broadcast this game's tournaments; the operator is responsible for usage rights.
+
+---
+
+## Image compression (`internal/assets`)
+
+Every image that enters the app (upload, URL download or hero sync) goes through one
+optimizer with these limits (Catmull-Rom resize, never upscaling, EXIF applied then
+stripped, all metadata removed):
+
+| Type | Max size | Target file size |
+| --- | --- | --- |
+| Hero avatar | 256×256 | ≤ 25 KB |
+| Hero portrait | 640 px wide | ≤ 90 KB |
+| Team logo | 512 px long side | ≤ 40 KB (alpha kept) |
+| Player photo (9:16 cutout) | 540×960 | ≤ 130 KB (alpha kept) |
+| Spell icon | 128×128 | ≤ 12 KB |
+
+**Format policy.** Output is WebP when libwebp is available. Lossy WebP starts at quality
+80 for opaque images (alpha-capable WebP for logos and cutouts); if the result is above
+the target the quality drops in steps of 5 down to a floor of 60, then the dimensions
+shrink by 10% and the ladder restarts. Raw uploads are kept in `assets/originals/` only
+when `KEEP_ORIGINALS=true` (default false).
+
+**Encoder strategy, and why.** Go's standard library cannot encode lossy WebP. The app
+uses (a) the `cwebp` binary from libwebp-tools when it is on `PATH` — the Docker image
+installs it in an Alpine runtime — with (b) an automatic pure-Go fallback (`image/jpeg`
+for opaque images, a palette-reduced `image/png` for alpha) so it still runs on a bare
+machine with no extra tools. The active encoder is reported at startup and in
+Admin → Data & Backup.
+
+Storage is content-addressed by the SHA-256 of the **output**, so duplicates are never
+stored twice, and files are served with
+`Cache-Control: public, max-age=31536000, immutable` plus a strong ETag (the hash is the
+file name). HTML, CSS, JS and JSON get gzip (or br if available) and an explicit
+`Content-Length` through the standard library.
+
+Recompress everything, rewrite the references and print a before/after table:
+
+```bash
+mlbb-draft optimize [--dry-run]
+```
+
+The same appears in Admin → Data & Backup as total size, file count and **Optimize now**
+(preview or apply).
+
+---
+
+## Docker
+
+```bash
+# Build and start in the background
+docker compose up -d --build
+# or: make docker-up
+```
+
+- Multi-stage build: `golang:1.22-alpine` builds a static binary; the runtime image is
+  `alpine` with CA certificates, a non-root `app` user and a `HEALTHCHECK` on `/healthz`.
+- Data persists in the named volume `mlbb-data` (`/app/data` in the container). To keep
+  data in a host directory instead, replace the `volumes:` line in `docker-compose.yml`
+  with `- ./data:/app/data`.
+- Configure with a `.env` file next to `docker-compose.yml`:
+
+  ```dotenv
+  PORT=3000
+  ADMIN_TOKEN=change-me-to-a-long-random-token
+  MAX_UPLOAD_MB=5
+  LOG_LEVEL=info
+  ```
+
+- To run a maintenance command inside the running image (stop the server container
+  first when it writes to the same data directory):
+
+  ```bash
+  # Stop the running server first (e.g. docker compose stop), then:
+  docker compose run --rm --no-deps mlbb-draft import-heroes --data /app/data
+  ```
+
+  Or use `docker build -t mlbb-draft .` / `make docker` and run the image directly with
+  `-v mlbb-data:/app/data -p 3000:3000`.
+
+---
+
+## Command line
+
+```text
+mlbb-draft serve          run the HTTP server, SSE stream and timer scheduler
+mlbb-draft migrate        import a legacy draft-state.json into a data dir
+mlbb-draft import-heroes  refresh the hero roster and portraits in a data dir
+mlbb-draft backup         write a data dir to a zip archive
+mlbb-draft restore        replace a data dir from a backup zip
+```
+
+Run `mlbb-draft <command> -h` for flags. Stop the server before running any command
+that writes to its `DATA_DIR` (`import-heroes`, `restore`); the server keeps its own
+in-memory copy of state and catalogs.
+
+### `serve`
+
+See [Environment](#environment-serve). Handles `SIGINT`/`SIGTERM` gracefully: closes SSE
+streams, shuts down HTTP, flushes pending state writes.
+
+### `migrate` — import the legacy Node app data
+
+```bash
+mlbb-draft migrate --from path/to/draft-state.json --to ./data
+```
+
+Reads the old JSON state (including base64 `data:image/...` hero, spell, player and logo
+images and the legacy spell/hero IDs), stores images under `assets/`, maps the old
+sequence and settings, teams, scores, picks/bans and tournament info into the new data
+directory, and prints a summary with any unresolved slots. Legacy admin passwords and
+sessions are intentionally not migrated — use `ADMIN_TOKEN`.
+
+### `import-heroes` — refresh the hero roster
+
+```bash
+# Official feed (or Fandom when the credentials are not set) into ./data
+mlbb-draft import-heroes --source official --data ./data
+mlbb-draft import-heroes --source fandom --dry-run
+
+# Overwrite fields you edited by hand
+mlbb-draft import-heroes --source official --force
+
+# Offline: import a local JSON file without downloading portraits
+mlbb-draft import-heroes --file roster.json --data ./data --no-images
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--data <dir>` | Data directory to update (default `DATA_DIR` or `./data`). Seeded on first use. |
+| `--source official\|fandom` | Hero data source (default: official, or fandom when the credentials are missing). |
+| `--file <path>` | Read the roster from a local JSON file instead of the network (offline). |
+| (bundled) | Hero, spell and player images under `web/site/seed/` are imported automatically on a fresh start. |
+| `--force` | Overwrite fields the admin edited by hand. |
+| `--no-images` | Import metadata only; never download portraits (empty `img` stays empty — the app never hotlinks). |
+| `--refresh-images` | Download source portraits again and replace images that are already stored locally. |
+| `--prune` | Remove catalog heroes that are not present in the source. |
+| `--dry-run` | Report what would change; writes no files and downloads no images. |
+
+**Accepted source formats**
+
+1. The official GMS response (`data.records[].data.hero.data` with `name`, `smallmap`,
+   `sortid`, `roadsort`) — parsed for hero name, portrait URL, role and lanes.
+2. A plain array of hero objects, or `{"heroes":[...]}` (the legacy `draft-state.json`
+   layout works too):
+
+   ```json
+   [
+     {
+       "name": "Miya",
+       "role": "Marksman",
+       "role2": "",
+       "tier": "B",
+       "lanes": ["Gold"],
+       "img": "portraits/miya.png",
+       "cropX": 55,
+       "cropY": 10
+     }
+   ]
+   ```
+
+   `lanes` may be a list or a comma-separated string. Images can be a URL
+   (`img`, `imgUrl` or `imageUrl`), a `data:image/...` URI, a local file path (relative
+   paths resolve against the source file), or an existing `/assets/...` path.
+
+**Merge rules**
+
+- Existing heroes are matched by name (case-insensitive) and keep their ID and curated
+  details. Hand-written lists update the fields they explicitly set; the official API
+  only fills gaps (role if missing, lanes if empty) so event-specific roles, tiers and
+  crop focus survive re-imports.
+- New heroes get the next IDs above the catalog maximum, default tier `C`, crop `50/50`,
+  and the role/lanes from the source (falling back to `Fighter` and no lanes).
+- Portraits for new heroes, heroes without a local `/assets/` image, or all heroes with
+  `--refresh-images` are downloaded once, resized to 512 px and stored content-addressed.
+  A failed portrait is reported as a warning and leaves the hero without an image; the
+  next run retries it. Re-running the same source is a no-op.
+- `--prune` is destructive: double-check the source covers your full roster first
+  (`--dry-run` will show what would be removed).
+
+### `backup` / `restore`
+
+```bash
+mlbb-draft backup  --data ./data --out mlbb-draft-backup.zip
+mlbb-draft restore --data ./data --from mlbb-draft-backup.zip
+```
+
+A backup zip contains `state.json`, `heroes.json`, `spells.json` and every referenced
+file under `assets/`. The same operations are available in the admin panel under
+*Data & Backup* (restore asks for confirmation and replaces all current data).
+
+---
+
+## Data directory layout
+
+```text
+DATA_DIR/
+├── state.json     live draft, teams, tournament, settings (debounced ~300 ms, atomic writes)
+├── heroes.json    hero catalog
+├── spells.json    battle spell catalog
+├── hero-check.json   last background hero-source check (badge)
+└── assets/
+    ├── ab/
+    │   └── abcdef…64 hex….webp|jpg|png   content-addressed images, /assets/ab/<hash>.<ext>
+    └── originals/     raw uploads, only with KEEP_ORIGINALS=true
+```
+
+- `state.json` is never rewritten with trailing partial data: writes go to a temp file,
+  are fsynced and renamed. Images are immutable and deduplicated by the SHA-256 of the
+  optimized output.
+- Fresh data directories are seeded from `seed/heroes.json` (133 heroes with roles and
+  tiers), `seed/spells.json` (battle spells) and a default idle ranked state.
+- Backups, migration and hero imports operate on these plain files, so the data is easy
+  to inspect, archive and move between machines.
+
+---
+
+## API overview
+
+All responses are JSON unless noted. Mutations return `{ "ok": true, "revision": N }`
+(hero/spell upserts also return the saved object) and are pushed to every client as SSE
+events. Errors are `{ "error": "...", "code": "..." }`.
+
+| Method & path | Auth | Purpose |
+| --- | --- | --- |
+| `GET /healthz` | public | Health check. |
+| `GET /api/state`, `GET /api/heroes`, `GET /api/spells` | public | Current state and catalogs. |
+| `GET /api/events` | public | SSE stream: `snapshot`, `state`, `heroes`, `spells`, `toast` (with optional `action`), `job`, `heroesAvailable`. |
+| `POST /api/login`, `POST /api/logout`, `GET /login` | — | Token login/logout (`ADMIN_TOKEN`); sets/clears the `mlbb_admin` HttpOnly cookie. |
+| `POST /api/draft/start\|pause\|resume\|skip\|undo\|reset\|finish-swap` | admin | Draft lifecycle control. |
+| `POST /api/draft/lock`, `PATCH /api/draft/picks/{side}/{slot}`, `POST /api/draft/swap` | admin | Lock a ban/pick (`{expectedStep, heroId, slot, playerIndex, spellId}`), change a pick's player/spell, swap two picks `{side,i,j}`. |
+| `POST /api/draft/skip-slot`, `POST /api/draft/skip-turn` | admin | Skip the current slot or every remaining slot in the turn. |
+| `POST /api/teams/swap-sides`, `POST /api/teams/swap-sides/undo`, `POST /api/teams/next-game` | admin | Swap Blue/Red (`{moveScores, movePlayers}`, idle only, `409 DRAFT_IN_PROGRESS` otherwise), undo the swap, score + swap + renumber + reset (`{winner, swap, increment}`). |
+| `POST /api/heroes/sync`, `POST /api/heroes/check`, `POST /api/heroes/import`, `GET /api/heroes/available`, `GET /api/jobs/{id}` | admin (`available` public) | Background hero sync job, diff check, import selected rows, availability badge, job progress. |
+| `GET /api/assets/stats`, `POST /api/assets/optimize[?dryRun=1]` | admin | Stored image count/size/encoder and the recompression run. |
+| `PUT /api/sequence`, `POST /api/sequence/preset/{ranked\|tournament\|legacy20}` | admin | Save a custom ban/pick order or load a preset (idle only). |
+| `PATCH /api/settings`, `PATCH /api/tournament` | admin | Timers, rules, display toggles, sorting; tournament info. |
+| `PATCH /api/teams/{blue\|red}` | admin | Team name, code, score. |
+| `PUT /api/teams/{side}/players/{0-4}` | admin | Player name, role, spell. |
+| `POST\|DELETE /api/teams/{side}/logo`, `POST\|DELETE /api/teams/{side}/players/{i}/photo` | admin | Image upload (multipart field `file`) / removal. |
+| `POST /api/heroes`, `PUT\|DELETE /api/heroes/{id}` | admin | Hero CRUD (JSON, multipart `file`, or `imageUrl`). |
+| `POST /api/spells`, `PUT\|DELETE /api/spells/{id}`, `PUT /api/spells/order` | admin | Spell CRUD and ordering. |
+| `GET /api/backup`, `POST /api/restore` | admin | Download zip / restore zip (multipart field `file`). |
+
+When `ADMIN_TOKEN` is empty, "admin" endpoints need no login. When it is set, both pages
+and APIs on the admin side require the session cookie; API calls return `401` and the
+admin page redirects to `/login`.
+
+---
+
+## Development
+
+```bash
+go test ./...              # full test suite
+go test -race ./...        # race detector (needs a C compiler)
+go vet ./...
+gofmt -l .
+```
+
+Or via `make`: `make test`, `make test-race`, `make vet`, `make fmt-check`, `make build`.
+
+```text
+cmd/mlbb-draft/      CLI entry point (serve, migrate, import-heroes, optimize, backup, restore)
+internal/draft/      pure draft engine, presets, validation, timer state machine
+internal/store/      atomic JSON persistence and backup zip handling
+internal/assets/     image optimizer (WebP via cwebp with a Go fallback), content-addressed storage
+internal/herosource/ official + Fandom adapters, diff and edited-field protection
+internal/netfetch/   outbound HTTP hygiene (HTTPS, SSRF checks, retries, size cap, 4-way limit)
+internal/jobs/       background job registry (hero sync, asset optimization)
+internal/api/        HTTP server, auth, handlers, SSE integration, scheduler
+internal/sse/        fan-out event hub
+internal/importer/   legacy state migration and hero roster/portrait import
+seed/                embedded default heroes, spells and state
+web/site/            embedded admin panel, display overlay, loading overlay
+web/site/static/     shared store/SSE client, admin script and stylesheet
+```
+
+Front-end ground rules kept by the tests in `web/web_test.go`:
+
+- no external URLs, CDNs, web fonts or frameworks in any shipped page or asset;
+- no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval` or
+  `new Function` — dynamic DOM is built with `createElement`, `textContent` and
+  attributes only;
+- every `$('id')` lookup in `admin.js` must match an `id` present in `index.html`;
+- overlay pages stay under a 40 KB JavaScript budget each (inline + referenced scripts).
+
+---
+
+## Troubleshooting
+
+- **"ADMIN_TOKEN is not set" in the log** — the admin panel and admin API are open to
+  anyone who can reach the port. Set `ADMIN_TOKEN` if that is not what you want.
+- **Forgot the admin token / token changed** — set a new `ADMIN_TOKEN` and restart; old
+  session cookies become invalid and you will be asked to log in again at `/login`.
+- **OBS overlay does not update** — confirm the browser source URL points at this server
+  and that `/display` or `/loading` loads in a normal browser on the same machine; check
+  the connection pill in the admin top bar (it shows `LIVE` when the SSE stream is up).
+- **Overlay images look shifted** — portraits use `object-position`; adjust the X/Y crop
+  sliders in the hero editor. Missing images intentionally show initials rather than
+  fetching anything from the internet.
+- **`import-heroes` fails to reach the official API** — it needs outbound HTTPS to
+  `api.gms.moontontech.com` and the portrait CDN. Use `--source <file>` with an exported
+  roster JSON to import offline; use `--no-images` for metadata only.
+- **Docker container restarts or data disappears after recreation** — data lives in the
+  `mlbb-data` volume (or your bind mount). `docker compose down -v` deletes the volume.
+- **Port already in use** — set `PORT` (compose `.env` or environment) to another port.
+- **Hero sync says "not configured"** — set `MLBB_API_APP_ID`, `MLBB_API_SOURCE_IDS` and
+  `MLBB_API_AUTHORIZATION` (see *Copying the official credentials*), or switch the source
+  to Fandom.
+- **"Go fallback (JPEG/PNG)" in Data & Backup** — `cwebp` is not on `PATH`. Install
+  libwebp-tools (the Docker image includes it) to store WebP instead.
+- **`mlbb-draft optimize` warns about oversized files** — extremely noisy art may stay
+  above its target even at the smallest dimension; the table still prints real savings.

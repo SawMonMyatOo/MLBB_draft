@@ -1,0 +1,4490 @@
+/*
+ * MLBB Draft — admin control panel script.
+ *
+ * No dependencies, no build step, no CDN. Loaded after /static/store.js and
+ * talks to the same-origin JSON API with cookie (or bearer) auth. Live state
+ * arrives through DraftKit.Store over /api/events; every DOM change goes
+ * through textContent and createElement — never raw HTML strings.
+ */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------------
+  // Constants & module state
+  // ---------------------------------------------------------------------
+  var HERO_ROLES = ['Fighter', 'Mage', 'Marksman', 'Assassin', 'Tank', 'Support'];
+  var HERO_TIERS = ['S', 'A', 'B', 'C'];
+  var PLAYER_ROLES = ['EXP', 'Jungle', 'Mid', 'Gold', 'Roam', 'Custom'];
+  var DEFAULT_ROLES = ['EXP', 'Jungle', 'Mid', 'Gold', 'Roam'];
+  var SIDES = ['blue', 'red'];
+  var MAX_TIMER = 86400;
+
+  var store = null;
+  var dirty = {
+    timer: false,
+    seq: false,
+    tour: false,
+    team: { blue: false, red: false }
+  };
+  var playerRows = { blue: [], red: [] };
+  var logoFailed = { blue: '', red: '' };
+
+  var seqDraft = null;
+  var quickBusy = false;
+  var lockDlg = null;
+  var swapSel = { blue: null, red: null };
+  var swapBusy = false;
+  var spellOrderBusy = false;
+
+  var quickFilter = { search: '', role: '' };
+  var poolFilter = { search: '', role: '' };
+  var sortPendingValue = null;
+
+  var dispPending = {};
+
+  var heroEditing = null;
+  var heroObjectUrl = null;
+  var spellEditing = null;
+  var spellObjectUrl = null;
+  var confirmResolve = null;
+
+  // ---------------------------------------------------------------------
+  // Tiny DOM helpers (safe by construction)
+  // ---------------------------------------------------------------------
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function setText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  function setVal(node, value) {
+    if (node && node.value !== value) node.value = value;
+  }
+
+  function sideTitle(side) {
+    return side === 'red' ? 'Red' : 'Blue';
+  }
+
+  function sideUpper(side) {
+    return side === 'red' ? 'RED' : 'BLUE';
+  }
+
+  function toInt(raw, fallback) {
+    var s = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (s === '') return fallback;
+    var n = Number(s);
+    if (!isFinite(n)) return fallback;
+    return Math.round(n);
+  }
+
+  function clampInt(raw, lo, hi, fallback) {
+    var n = toInt(raw, fallback);
+    return Math.max(lo, Math.min(hi, n));
+  }
+
+  function initialsOf(name, fallback) {
+    var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return fallback || '?';
+    var out;
+    if (parts.length > 1) out = parts[0].charAt(0) + parts[parts.length - 1].charAt(0);
+    else out = parts[0].slice(0, 2);
+    return out.toUpperCase();
+  }
+
+  function roleClass(role) {
+    return 'role-' + String(role || '').toLowerCase().replace(/[^a-z]/g, '');
+  }
+
+  function stepLabel(step) {
+    if (!step) return '';
+    if (step.action === 'swap' || step.side === 'both') return 'SWAP PHASE';
+    return sideUpper(step.side) + ' ' + String(step.action || '').toUpperCase();
+  }
+
+  function sortOf(st) {
+    return st && st.settings && st.settings.heroSortOrder === 'alpha' ? 'alpha' : 'id';
+  }
+
+  // fitText shrinks a single-line label from its CSS size down to minPx until
+  // it fits its box, then falls back to an ellipsis. Zero-width (hidden)
+  // elements are left untouched.
+  function fitText(node, minPx) {
+    if (!node) return;
+    var max = parseFloat(node.getAttribute('data-fit-max'));
+    if (!isFinite(max) || max <= 0) {
+      max = parseFloat(window.getComputedStyle(node).fontSize) || 16;
+      node.setAttribute('data-fit-max', String(max));
+    }
+    var floor = minPx > 0 ? minPx : 12;
+    if (floor > max) floor = max;
+    node.style.whiteSpace = 'nowrap';
+    node.style.overflow = 'hidden';
+    node.style.textOverflow = 'clip';
+    var size = max;
+    node.style.fontSize = size + 'px';
+    if (node.clientWidth > 0) {
+      while (size > floor && node.scrollWidth > node.clientWidth) {
+        size = Math.max(floor, size - 1);
+        node.style.fontSize = size + 'px';
+      }
+      if (node.scrollWidth > node.clientWidth) node.style.textOverflow = 'ellipsis';
+    }
+  }
+
+  function turnCountOf(t) {
+    return Math.max(1, Number(t && t.count) || 1);
+  }
+
+  function countSteps(turns) {
+    var out = { bans: 0, picks: 0, swaps: 0, steps: 0, turns: (turns || []).length };
+    for (var i = 0; i < (turns || []).length; i++) {
+      var t = turns[i] || {};
+      var n = turnCountOf(t);
+      out.steps += n;
+      if (t.action === 'ban') out.bans += n;
+      else if (t.action === 'pick') out.picks += n;
+      else if (t.action === 'swap') out.swaps++;
+    }
+    return out;
+  }
+
+  // sequenceSummary matches the Phase Progress header:
+  // "17 turns · 21 steps · 10 bans · 10 picks · 1 swap".
+  function sequenceSummary(turns) {
+    var c = countSteps(turns);
+    return c.turns + ' turns · ' + c.steps + ' steps · ' + c.bans + ' bans · ' + c.picks + ' picks · ' +
+      c.swaps + ' swap' + (c.swaps === 1 ? '' : 's');
+  }
+
+  // sequenceCounts derives how many ban/pick slots a side owns from the turns
+  // themselves, so custom orders render the exact number of slots.
+  function sequenceCounts(turns, side) {
+    var out = { ban: 0, pick: 0 };
+    for (var i = 0; i < (turns || []).length; i++) {
+      var t = turns[i] || {};
+      if (t.side !== side) continue;
+      var n = turnCountOf(t);
+      if (t.action === 'ban') out.ban += n;
+      else if (t.action === 'pick') out.pick += n;
+    }
+    return out;
+  }
+
+  function findLock(list, slotNum) {
+    list = list || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && Number(list[i].slot) === Number(slotNum)) return list[i];
+    }
+    return null;
+  }
+
+  function locksFor(st, side, action) {
+    var d = (st && st.draft) || {};
+    var map = action === 'ban' ? d.bans : d.picks;
+    return (map && map[side]) || [];
+  }
+
+  // openTurnSlots returns the side/action of the active turn and the lowest
+  // free slots that are still open in it. The first is the next to fill.
+  function openTurnSlots(st) {
+    var out = { active: false, side: '', action: '', open: [], next: 0 };
+    var d = (st && st.draft) || {};
+    var status = d.status || 'idle';
+    if (status !== 'running' && status !== 'paused') return out;
+    var view = store.stepView();
+    var step = view.step;
+    var turns = st.sequence || [];
+    var prep = view.isPrep;
+    if (!step && prep && turns.length) step = { side: turns[0].side, action: turns[0].action };
+    if (!step || (step.action !== 'ban' && step.action !== 'pick')) return out;
+    if (step.side !== 'blue' && step.side !== 'red') return out;
+    var list = locksFor(st, step.side, step.action);
+    var taken = {};
+    for (var i = 0; i < list.length; i++) if (list[i]) taken[Number(list[i].slot)] = true;
+    var total = sequenceCounts(turns, step.side)[step.action];
+    var remaining = prep ? (view.slotsInTurn || 1) : ((view.slotsInTurn || turnCountOf(view.turn)) - (view.slotInTurn || 0));
+    if (remaining < 1) remaining = 1;
+    for (var slot = 1; slot <= total && remaining > 0; slot++) {
+      if (taken[slot]) continue;
+      out.open.push(slot);
+      remaining--;
+    }
+    out.active = out.open.length > 0;
+    out.side = step.side;
+    out.action = step.action;
+    out.next = out.open.length ? out.open[0] : 0;
+    return out;
+  }
+
+  function seatLabel(side, action) {
+    return sideUpper(side) + ' ' + String(action || '').toUpperCase();
+  }
+
+  function playerForLock(team, lock, fallbackIndex) {
+    var players = (team && team.players) || [];
+    if (lock && !lock.skipped) {
+      if (lock.playerIndex >= 0 && lock.playerIndex < players.length) return players[lock.playerIndex] || {};
+      return {};
+    }
+    if (fallbackIndex >= 0 && fallbackIndex < players.length) return players[fallbackIndex] || {};
+    return {};
+  }
+
+  // ---------------------------------------------------------------------
+  // Toasts
+  // ---------------------------------------------------------------------
+  function toast(message, kind, action) {
+    var host = $('toasts');
+    if (!host || !message) return;
+    while (host.children.length >= 4) host.removeChild(host.firstChild);
+    var item = el('div', 'toast-item ' + (kind || 'info'), String(message));
+    var life = action && action.ttlMs ? action.ttlMs : 3200;
+    if (action && action.label) {
+      item.classList.add('has-action');
+      var btn = el('button', 'toast-action', String(action.label));
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        if (item.parentNode === host) host.removeChild(item);
+        if (typeof action.run === 'function') action.run();
+      });
+      item.appendChild(btn);
+      var bar = el('span', 'toast-life');
+      bar.style.animationDuration = Math.round(life) + 'ms';
+      item.appendChild(bar);
+    }
+    host.appendChild(item);
+    setTimeout(function () {
+      item.classList.add('out');
+    }, Math.max(600, life - 420));
+    setTimeout(function () {
+      if (item.parentNode === host) host.removeChild(item);
+    }, life);
+  }
+
+  function onServerToast(payload) {
+    var message = typeof payload === 'string' ? payload : (payload && payload.message);
+    var kind = 'info';
+    if (/ALREADY USED/i.test(message)) kind = 'warn';
+    else if (/DRAFT COMPLETE/i.test(message)) kind = 'ok';
+    var action = null;
+    var act = payload && payload.action;
+    if (act && act.path) {
+      // The server offers an Undo for e.g. Swap Sides; the button calls the
+      // same admin API path while the toast is still on screen.
+      action = {
+        label: act.label || 'Undo',
+        ttlMs: Number(payload.ttlMs) || 10000,
+        run: function () {
+          api('POST', act.path, {}).then(function () {
+            toast('Undone', 'ok');
+          }).catch(fail);
+        }
+      };
+    }
+    toast(message, kind, action);
+  }
+
+  // ---------------------------------------------------------------------
+  // API helper: same-origin fetch, JSON errors, 401 -> /login
+  // ---------------------------------------------------------------------
+  function api(method, path, body) {
+    var init = {
+      method: method,
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    };
+    if (body !== undefined && body !== null) {
+      if (typeof FormData !== 'undefined' && body instanceof FormData) {
+        init.body = body;
+      } else {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(body);
+      }
+    }
+    return fetch(path, init).then(function (res) {
+      if (res.status === 401) {
+        var authErr = new Error('Your session has expired. Redirecting to login…');
+        authErr.auth = true;
+        window.location.href = '/login';
+        throw authErr;
+      }
+      return res.text().then(function (text) {
+        var data = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (parseErr) {
+            data = null;
+          }
+        }
+        if (!res.ok) {
+          var err = new Error((data && (data.error || data.code)) || ('Request failed (' + res.status + ')'));
+          err.status = res.status;
+          err.code = data && data.code;
+          throw err;
+        }
+        return data || {};
+      });
+    }, function () {
+      throw new Error('Network error — could not reach the server.');
+    });
+  }
+
+  function fail(err) {
+    if (err && err.auth) return;
+    toast((err && err.message) || 'Request failed', 'err');
+  }
+
+  // draftErrorText maps the engine's typed rejection codes to short, uppercase
+  // operator-facing explanations used when the SSE broadcast is unavailable.
+  function draftErrorText(err) {
+    if (!err) return 'REQUEST FAILED';
+    if (err.code === 'NOT_RUNNING') return 'DRAFT IS NOT RUNNING';
+    if (err.code === 'NOT_A_PICK_STEP') return 'CURRENT STEP IS NOT A BAN OR PICK';
+    if (err.code === 'ALREADY_USED') return 'ALREADY USED!';
+    return err.message || 'Request failed';
+  }
+
+  function waitRevision(rev, timeoutMs) {
+    if (typeof rev !== 'number' || !store) return Promise.resolve();
+    var deadline = Date.now() + (timeoutMs || 3000);
+    return new Promise(function (resolve) {
+      (function check() {
+        if ((store.state && store.state.revision >= rev) || Date.now() >= deadline) {
+          resolve();
+          return;
+        }
+        setTimeout(check, 40);
+      })();
+    });
+  }
+
+  function busy(btn) {
+    return !!(btn && btn.dataset && btn.dataset.busy === '1');
+  }
+
+  function setBusy(btn, on) {
+    if (!btn) return;
+    if (on) btn.dataset.busy = '1';
+    else delete btn.dataset.busy;
+    refreshButtons();
+  }
+
+  function setBtn(node, disabled) {
+    if (!node) return;
+    node.disabled = !!disabled || busy(node);
+  }
+
+  // ---------------------------------------------------------------------
+  // Draft labels (kept in sync with the OBS display overlay)
+  // ---------------------------------------------------------------------
+  function statusBadgeText(status) {
+    switch (status) {
+      case 'running': return 'RUNNING';
+      case 'paused': return 'PAUSED';
+      case 'done': return 'DONE';
+      default: return 'IDLE';
+    }
+  }
+
+  function statusLine(st) {
+    var d = st.draft || {};
+    switch (d.status) {
+      case 'running': return store.timeUp() ? 'TIME UP — timer is holding at 00' :
+        ((d.timer && d.timer.phase === 'prep') ? 'Preparation countdown' : 'Draft in progress');
+      case 'paused': return 'Draft paused — timers are frozen';
+      case 'done': return 'Draft complete';
+      default: return 'Ready to start';
+    }
+  }
+
+  function phaseLabelOf(st) {
+    var d = st.draft || {};
+    var t = d.timer || {};
+    if (d.status === 'idle') return 'READY';
+    if (d.status === 'done') return 'COMPLETE';
+    if (d.status === 'paused') return t.phase === 'overtime' ? 'PAUSED · OVERTIME' : 'PAUSED';
+    if (store.timeUp()) return 'TIME UP';
+    switch (t.phase) {
+      case 'prep': return 'GET READY · PREP';
+      case 'ban': return 'BAN PHASE';
+      case 'pick': return 'PICK PHASE';
+      case 'swap': return 'SWAP PHASE';
+      case 'overtime': return 'OVERTIME';
+      case 'complete': return 'COMPLETE';
+      default: return 'LIVE';
+    }
+  }
+
+  function turnLabelOf(st) {
+    var d = st.draft || {};
+    var view = store.stepView();
+    var banner = store.turnBanner();
+    if (d.status === 'idle') return 'WAITING TO START';
+    if (d.status === 'done') return 'DRAFT COMPLETE';
+    if (d.status === 'paused') return '— PAUSED —';
+    if (view.isPrep) return banner ? 'GET READY — ' + banner : 'GET READY';
+    if (view.turn && view.turn.action === 'swap') return 'SWAP PHASE — FINAL ADJUSTMENTS';
+    if (d.timer && d.timer.phase === 'overtime') return banner ? 'OVERTIME — ' + banner : 'OVERTIME';
+    if (banner) return banner;
+    return 'DRAFT COMPLETE';
+  }
+
+  // turnStatusText builds "TURN 8 of 15 · RED PICK 1 of 2" for the draft
+  // status line. Swap turns read "TURN 17 of 17 · SWAP PHASE".
+  function turnStatusText(view, status) {
+    if (!view.turn || view.turnIndex < 0) return '';
+    var t = view.turn;
+    var parts = ['TURN ' + Math.min(view.turnCount, view.turnIndex + 1) + ' of ' + view.turnCount];
+    if (t.action === 'swap' || t.side === 'both') {
+      parts.push('SWAP PHASE');
+    } else {
+      var seat = sideUpper(t.side) + ' ' + String(t.action || '').toUpperCase();
+      var n = Math.max(1, Number(t.count) || 1);
+      if (n > 1) seat += ' ' + ((view.slotInTurn || 0) + 1) + ' of ' + n;
+      parts.push(seat);
+    }
+    var out = parts.join(' · ');
+    return status === 'paused' ? 'PAUSED · ' + out : out;
+  }
+
+  function stepMetaOf(st) {
+    var d = st.draft || {};
+    var view = store.stepView();
+    var status = d.status || 'idle';
+    var total = view.total || 0;
+    var turns = view.turnCount || 0;
+    if (status === 'idle') return 'WAITING TO START · ' + turns + ' TURNS · ' + total + ' STEPS';
+    if (status === 'done') return 'DRAFT COMPLETE · ' + turns + ' TURNS · ' + total + ' STEPS';
+    if (view.isPrep) {
+      return 'PREP · TURN 1 of ' + turns + ' · STEP 1 / ' + total;
+    }
+    var line = turnStatusText(view, status);
+    if (line) return line;
+    var n = Math.min(total, Math.max(0, view.index + 1));
+    return (status === 'paused' ? 'PAUSED · ' : '') + 'TURN 0 · STEP ' + n + ' / ' + total;
+  }
+
+  function inSwapPhase(st) {
+    var d = st && st.draft;
+    if (!d) return false;
+    if (d.status !== 'running' && d.status !== 'paused') return false;
+    var view = store.stepView();
+    return !!(view.step && view.step.action === 'swap');
+  }
+
+  // ---------------------------------------------------------------------
+  // Image helpers
+  // ---------------------------------------------------------------------
+  // mountThumb fills a compact image box with a cropped hero image or a text
+  // fallback. Only same-origin asset URLs (or explicit http(s)/raster data
+  // URLs) are accepted by DraftKit.isSafeUrl.
+  function mountThumb(box, url, crop, fbText, fbCls) {
+    clear(box);
+    var hasImg = !!(url && DraftKit.isSafeUrl(url));
+    if (hasImg) {
+      var img = el('img');
+      img.alt = '';
+      img.decoding = 'async';
+      // Admin grids load lazily; overlays preload and decode everything.
+      img.loading = 'lazy';
+      img.style.objectPosition = crop || '50% 50%';
+      img.src = url;
+      var retried = false;
+      img.addEventListener('error', function () {
+        if (img.parentNode !== box) return;
+        if (!retried && /^\/seed\//.test(url)) {
+          // Bundled art renamed between builds: ask again once after the
+          // catalogue refresh, then fall back to the placeholder.
+          retried = true;
+          var hero = store.heroByImage ? store.heroByImage(url) : null;
+          if (hero) {
+            img.src = heroArtSvg(hero.name);
+            return;
+          }
+        }
+        clear(box);
+        box.appendChild(el('div', fbCls || 'thumb-fb', fbText));
+      });
+      box.appendChild(img);
+    } else {
+      box.appendChild(el('div', fbCls || 'thumb-fb', fbText));
+    }
+  }
+
+  function bindBrokenImage(img, onFail) {
+    img.addEventListener('error', function () {
+      if (img.getAttribute('src')) onFail();
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Header, timer clock, connection pill and section navigation
+  // ---------------------------------------------------------------------
+  function renderHeader(st) {
+    var d = st.draft || {};
+    var status = d.status || 'idle';
+    var badge = statusBadgeText(status);
+    var badgeCls = 'status-badge ' + status;
+    var sb = $('sessionBadge');
+    var db = $('dcStatusBadge');
+    if (sb.textContent !== badge) sb.textContent = badge;
+    if (db.textContent !== badge) db.textContent = badge;
+    if (sb.className !== badgeCls) sb.className = badgeCls;
+    if (db.className !== badgeCls) db.className = badgeCls;
+    setText($('dcStatusText'), statusLine(st));
+    setText($('dcPhase'), phaseLabelOf(st));
+    var turn = turnLabelOf(st);
+    setText($('dcTurn'), turn);
+    setText($('sessionTurn'), turn);
+    setText($('dcStepMeta'), stepMetaOf(st));
+    updateClock();
+  }
+
+  function updateClock() {
+    if (!store || !store.state) return;
+    var st = store.state;
+    var d = st.draft || {};
+    var s = st.settings || {};
+    var status = d.status || 'idle';
+    var live = store.timerLive();
+    var ms = store.remainingMs();
+    var secs = Math.max(0, Math.ceil(ms / 1000));
+    var idle = status === 'idle' || status === 'done';
+    var text = idle ? '—' : DraftKit.clockText(ms);
+    var hdr = $('sessionTimer');
+    var big = $('dcTimer');
+    if (hdr.textContent !== text) hdr.textContent = text;
+    if (big.textContent !== text) big.textContent = text;
+    var mod = '';
+    if (status === 'paused') mod += ' frozen';
+    if (live) {
+      if (secs <= 5 && s.critAt5 !== false) mod += ' crit';
+      else if (secs <= 10 && s.warnAt10 !== false) mod += ' warn';
+    }
+    var hc = 'hdr-timer' + mod;
+    var bc = 'dc-timer' + mod;
+    if (hdr.className !== hc) hdr.className = hc;
+    if (big.className !== bc) big.className = bc;
+    updateLockClock();
+  }
+
+  function onConnection(info) {
+    var connected = !!(info && info.connected);
+    var pill = $('connPill');
+    pill.className = 'conn-pill ' + (connected ? 'live' : 'off');
+    setText($('connText'), connected ? 'LIVE' : 'RECONNECTING');
+  }
+
+  function activateSection(id, updateHash) {
+    var sections = document.querySelectorAll('.section[data-section]');
+    var items = document.querySelectorAll('.side-item[data-section]');
+    var valid = false;
+    var i;
+    for (i = 0; i < sections.length; i++) {
+      if (sections[i].getAttribute('data-section') === id) valid = true;
+    }
+    if (!valid) id = 'draft';
+    for (i = 0; i < sections.length; i++) {
+      sections[i].classList.toggle('active', sections[i].getAttribute('data-section') === id);
+    }
+    for (i = 0; i < items.length; i++) {
+      items[i].classList.toggle('active', items[i].getAttribute('data-section') === id);
+    }
+    if (updateHash) {
+      try {
+        history.replaceState(null, '', '#' + id);
+      } catch (hashErr) {
+        /* file: or sandboxed contexts may refuse history updates */
+      }
+    }
+  }
+
+  function sectionFromHash() {
+    var raw = String(window.location.hash || '').replace(/^#/, '');
+    return raw || 'draft';
+  }
+
+  // ---------------------------------------------------------------------
+  // Draft Control: phase progress, live board, swap phase, quick picks
+  // ---------------------------------------------------------------------
+  // Chips in Phase Progress are one per TURN. Progress dots show how many of
+  // the turn's slots are already locked.
+  function renderPhaseSteps(st) {
+    var host = $('phaseSteps');
+    clear(host);
+    var turns = st.sequence || [];
+    var d = st.draft || {};
+    var status = d.status || 'idle';
+    var view = store.stepView();
+    var current = -1;
+    if (status === 'running' || status === 'paused') {
+      current = view.isPrep ? 0 : view.turnIndex;
+    }
+    var stepCursor = 0;
+    for (var i = 0; i < turns.length; i++) {
+      var t = turns[i] || {};
+      var n = turnCountOf(t);
+      var chip = el('div', 'phase-step turn-chip');
+      if (status === 'done' || (current >= 0 && i < current)) chip.classList.add('done');
+      if (current >= 0 && i === current && status !== 'done') chip.classList.add('current');
+      chip.title = 'Turn ' + (i + 1) + ' · step' + (n === 1 ? ' ' : 's ') +
+        (n === 1 ? (stepCursor + 1) : (stepCursor + 1) + '–' + (stepCursor + n));
+      chip.appendChild(el('span', 'phase-num', String(i + 1)));
+      var side = t.side === 'blue' ? 'blue' : (t.side === 'red' ? 'red' : 'both');
+      chip.appendChild(el('span', 'phase-side ' + side, side === 'both' ? 'BOTH' : side.toUpperCase()));
+      chip.appendChild(el('span', 'phase-act', String(t.action || '').toUpperCase()));
+      if (n > 1) chip.appendChild(el('span', 'phase-count', '×' + n));
+      if (t.timerSec !== undefined && t.timerSec !== null) {
+        chip.appendChild(el('span', 'phase-timer', t.timerSec + 's'));
+      }
+      var dots = el('span', 'phase-dots');
+      var list = (t.action === 'ban' || t.action === 'pick') ? locksFor(st, t.side, t.action) : [];
+      var base = (t.action === 'ban' || t.action === 'pick') ? turnSlotBase(turns, i) : 0;
+      for (var k = 0; k < n; k++) {
+        var dot = el('span', 'phase-dot');
+        var lock = list.length ? findLock(list, base + k + 1) : null;
+        var occupied = status === 'done' || (current >= 0 && i < current) ||
+          (!!lock && (lock.skipped || !!lock.heroId));
+        if (t.action === 'swap') occupied = status === 'done' || (current >= 0 && i < current);
+        if (occupied) dot.classList.add('filled');
+        if (i === current && status !== 'done' && k === (view.isPrep ? 0 : (view.slotInTurn || 0))) dot.classList.add('now');
+        dots.appendChild(dot);
+      }
+      chip.appendChild(dots);
+      host.appendChild(chip);
+      stepCursor += n;
+    }
+    setText($('orderSummary'), sequenceSummary(turns));
+  }
+
+  function turnSlotBase(turns, idx) {
+    var t = turns[idx] || {};
+    var n = 0;
+    for (var i = 0; i < idx; i++) {
+      var p = turns[i] || {};
+      if (p.side === t.side && p.action === t.action) n += turnCountOf(p);
+    }
+    return n;
+  }
+
+  // boardRow renders locks matched by their 1-based Slot. Every open slot of
+  // the active turn gets the gold "active" border; the next one to fill also
+  // gets "next" and pulses strongest.
+  function boardRow(label, kind, slots, team, total, activeSet, nextSlot, side) {
+    var rowEl = el('div', 'board-row ' + (kind === 'ban' ? 'bans' : 'picks'));
+    rowEl.appendChild(el('div', 'board-lbl', label));
+    var grid = el('div', 'board-slots');
+    var count = Math.max(total || 0, 0);
+    for (var i = 0; i < count; i++) {
+      var slotNum = i + 1;
+      var slot = findLock(slots, slotNum);
+      var hasSlot = !!(slot && (slot.skipped || slot.heroId));
+      var hero = hasSlot && !slot.skipped ? store.hero(slot.heroId) : null;
+      var cell = el('div', 'board-slot');
+      // A locked pick can be re-opened to change its player or battle spell
+      // (PATCH /api/draft/picks/{side}/{slot}) until the draft is done.
+      if (kind === 'pick' && slot && !slot.skipped && slot.heroId && store && store.state) {
+        var stNow = store.state.draft || {};
+        if (stNow.status === 'running' || stNow.status === 'paused') {
+          cell.classList.add('editable');
+          cell.title = 'Click to change this pick’s player or battle spell';
+          (function (slotNumber) {
+            cell.addEventListener('click', function () {
+              openEditPickDialog(side, slotNumber);
+            });
+          })(slotNum);
+        }
+      }
+      var thumb = el('div', 'board-thumb');
+      if (slot && slot.skipped) {
+        cell.classList.add('skip');
+        thumb.textContent = 'SKIP';
+      } else if (slot && slot.heroId) {
+        cell.classList.add('filled');
+        if (hero) mountThumb(thumb, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'thumb-fb');
+        else thumb.textContent = '#' + slot.heroId;
+      } else {
+        cell.classList.add('empty');
+        if (activeSet && activeSet[slotNum]) cell.classList.add('active');
+        if (slotNum === nextSlot) cell.classList.add('next');
+        thumb.textContent = String(slotNum);
+      }
+      cell.appendChild(thumb);
+      var heroEl = el('div', 'board-hero', '\u00a0');
+      if (slot && slot.skipped) heroEl.textContent = 'Skipped';
+      else if (slot && slot.heroId) heroEl.textContent = hero ? hero.name : ('Hero #' + slot.heroId);
+      fitText(heroEl, 11);
+      cell.appendChild(heroEl);
+      if (kind === 'pick') {
+        var player = playerForLock(team, slot, -1);
+        var pname = slot && !slot.skipped ? (player.name || '') : '';
+        var pEl = el('div', 'board-player', pname || '\u00a0');
+        fitText(pEl, 11);
+        cell.appendChild(pEl);
+      }
+      grid.appendChild(cell);
+    }
+    rowEl.appendChild(grid);
+    return rowEl;
+  }
+
+  function boardSide(side, st) {
+    var team = st[side] || {};
+    var box = el('div', 'board-side ' + side);
+    var head = el('div', 'board-head');
+    head.appendChild(el('span', 'side-mark ' + side));
+    var nameEl = el('div', 'board-name', team.name || (sideTitle(side) + ' Team'));
+    fitText(nameEl, 14);
+    head.appendChild(nameEl);
+    var score = el('div', 'board-score', String(team.score || 0));
+    score.title = 'Win score';
+    head.appendChild(score);
+    box.appendChild(head);
+    var d = st.draft || {};
+    var counts = sequenceCounts(st.sequence || [], side);
+    var open = openTurnSlots(st);
+    var bans = (d.bans && d.bans[side]) || [];
+    var picks = (d.picks && d.picks[side]) || [];
+    var banSet = null;
+    var banNext = 0;
+    var pickSet = null;
+    var pickNext = 0;
+    if (open.active && open.side === side) {
+      var set = {};
+      for (var i = 0; i < open.open.length; i++) set[open.open[i]] = true;
+      if (open.action === 'ban') {
+        banSet = set;
+        banNext = open.next;
+      } else if (open.action === 'pick') {
+        pickSet = set;
+        pickNext = open.next;
+      }
+    }
+    box.appendChild(boardRow('BANS', 'ban', bans, team, counts.ban, banSet, banNext, side));
+    box.appendChild(boardRow('PICKS', 'pick', picks, team, counts.pick, pickSet, pickNext, side));
+    return box;
+  }
+
+  function renderBoard(st) {
+    var host = $('draftBoard');
+    clear(host);
+    host.appendChild(boardSide('blue', st));
+    host.appendChild(boardSide('red', st));
+  }
+
+  function onSwapClick(side, i) {
+    if (swapBusy || !store.state) return;
+    var cur = swapSel[side];
+    if (cur === null || cur === undefined) {
+      swapSel[side] = i;
+      renderSwapArea(store.state);
+      return;
+    }
+    if (cur === i) {
+      swapSel[side] = null;
+      renderSwapArea(store.state);
+      return;
+    }
+    swapBusy = true;
+    api('POST', '/api/draft/swap', { side: side, i: cur, j: i }).then(function () {
+      swapSel[side] = null;
+      toast(sideTitle(side) + ' picks ' + (cur + 1) + ' and ' + (i + 1) + ' swapped', 'ok');
+    }).catch(function (err) {
+      swapSel[side] = null;
+      fail(err);
+    }).then(function () {
+      swapBusy = false;
+      if (store.state) renderSwapArea(store.state);
+      refreshButtons();
+    });
+  }
+
+  function swapCard(side, i, team, st, canSwap) {
+    var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
+    var slot = findLock(picks, i + 1);
+    var hero = slot && !slot.skipped && slot.heroId ? store.hero(slot.heroId) : null;
+    var selected = swapSel[side] === i;
+    var card = el('button', 'swap-card' + (selected ? ' selected' : ''));
+    card.type = 'button';
+    card.disabled = !canSwap || !slot || slot.skipped || !slot.heroId;
+    card.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    var thumb = el('div', 'swap-thumb');
+    if (slot && slot.skipped) thumb.textContent = '—';
+    else if (slot && slot.heroId) {
+      if (hero) mountThumb(thumb, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'thumb-fb');
+      else thumb.textContent = '#' + slot.heroId;
+    } else thumb.textContent = String(i + 1);
+    card.appendChild(thumb);
+    var info = el('div', 'swap-info');
+    var title = slot && slot.skipped ? 'Skipped slot' : (slot && slot.heroId ? (hero ? hero.name : 'Hero #' + slot.heroId) : 'Empty slot');
+    var heroEl = el('div', 'swap-hero', title);
+    fitText(heroEl, 12);
+    info.appendChild(heroEl);
+    // Player shown here comes from the lock record, not the seat index.
+    var player = playerForLock(team, slot, -1);
+    var pname = slot && !slot.skipped ? (player.name || '') : '';
+    info.appendChild(el('div', 'swap-sub', 'Pick ' + (i + 1) + (pname ? ' · ' + pname : '')));
+    card.appendChild(info);
+    if (selected) card.appendChild(el('span', 'swap-sel-tag', '1st'));
+    card.addEventListener('click', function () {
+      onSwapClick(side, i);
+    });
+    return card;
+  }
+
+  function renderSwapArea(st) {
+    var area = $('swapArea');
+    var active = inSwapPhase(st);
+    area.hidden = !active;
+    if (!active) {
+      swapSel.blue = null;
+      swapSel.red = null;
+      return;
+    }
+    for (var s = 0; s < SIDES.length; s++) {
+      var side = SIDES[s];
+      var host = $(side === 'blue' ? 'swapBlue' : 'swapRed');
+      clear(host);
+      var team = st[side] || {};
+      for (var i = 0; i < 5; i++) host.appendChild(swapCard(side, i, team, st, !swapBusy));
+    }
+    var hint;
+    if (swapBusy) hint = 'Applying swap…';
+    else if (swapSel.blue !== null || swapSel.red !== null) hint = 'Now click the second pick on the same team to swap them. Click the selected pick again to cancel.';
+    else if (st.draft.status === 'paused') hint = 'Draft is paused — you can still rearrange picks. Click two picks on the same team to swap them, then finish the swap phase.';
+    else hint = 'Click two picks on the same team to swap their players. Each pick keeps its hero, spell and order slot. Finish the swap phase when done.';
+    setText($('swapHint'), hint);
+  }
+
+  function filterHeroes(list, filter, sort) {
+    var q = String(filter.search || '').toLowerCase();
+    var role = filter.role || '';
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var h = list[i];
+      if (role && h.role !== role && h.role2 !== role) continue;
+      if (q) {
+        var hay = [h.name, h.role, h.role2 || '', (h.lanes || []).join(' '), h.tier || ''].join(' ').toLowerCase();
+        if (hay.indexOf(q) < 0) continue;
+      }
+      out.push(h);
+    }
+    out.sort(function (a, b) {
+      if (sort === 'alpha') {
+        var c = String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+        if (c !== 0) return c;
+      }
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------------
+  // Lock confirmation dialog
+  // Clicking a hero only opens this dialog. Nothing is sent until Confirm.
+  // The server still owns side/action/slot rules and the turn countdown.
+  // ---------------------------------------------------------------------
+  function lockTakenPlayers(st, side, excludeSlot) {
+    var out = {};
+    var list = locksFor(st, side, 'pick');
+    for (var i = 0; i < list.length; i++) {
+      var l = list[i];
+      if (!l || l.skipped) continue;
+      if (excludeSlot && Number(l.slot) === Number(excludeSlot)) continue;
+      if (l.playerIndex >= 0) out[Number(l.playerIndex)] = true;
+    }
+    return out;
+  }
+
+  function defaultSpellFor(st, side, playerIndex) {
+    var team = (st && st[side]) || {};
+    var player = team.players && team.players[playerIndex];
+    var id = player && player.spell ? String(player.spell) : '';
+    if (id && store.spell(id)) return id;
+    return '';
+  }
+
+  function lockErrorMessage(code) {
+    switch (code) {
+      case 'NOT_RUNNING': return 'The draft is not running.';
+      case 'NOT_A_PICK_STEP': return 'The current step is not a ban or pick.';
+      case 'STALE_STEP': return 'The draft moved on — review and confirm again.';
+      case 'ALREADY_USED': return 'That hero is already used.';
+      case 'SLOT_TAKEN': return 'That order slot is already taken.';
+      case 'PLAYER_TAKEN': return 'That player is already assigned to another pick.';
+      case 'INVALID_SLOT': return 'That order slot is not valid.';
+      case 'UNKNOWN_SPELL': return 'That battle spell no longer exists.';
+      case 'UNKNOWN_HERO': return 'That hero no longer exists in the pool.';
+      case 'NOT_FOUND': return 'That pick no longer exists.';
+      case 'INVALID_INDEX': return 'That player or pick index is not valid.';
+      default: return '';
+    }
+  }
+
+  function lockFilteredHeroes(query) {
+    var heroes = store.heroes || [];
+    var q = String(query || '').trim().toLowerCase();
+    var used = store.usedHeroIds();
+    var out = [];
+    for (var i = 0; i < heroes.length; i++) {
+      var h = heroes[i];
+      if (q && String(h.name || '').toLowerCase().indexOf(q) < 0) continue;
+      out.push({ hero: h, used: used.has(Number(h.id)) });
+    }
+    var sort = sortOf(store.state);
+    out.sort(function (a, b) {
+      var an = a.hero || {};
+      var bn = b.hero || {};
+      if (sort === 'alpha') {
+        var c = String(an.name || '').localeCompare(String(bn.name || ''), undefined, { sensitivity: 'base' });
+        if (c !== 0) return c;
+      }
+      return (Number(an.id) || 0) - (Number(bn.id) || 0);
+    });
+    return out;
+  }
+
+  function lockHighlightedHero() {
+    if (!lockDlg) return null;
+    var list = lockFilteredHeroes(lockDlg.heroQuery);
+    if (!list.length) return null;
+    if (lockDlg.highlight >= 0 && lockDlg.highlight < list.length && !list[lockDlg.highlight].used) {
+      return list[lockDlg.highlight].hero;
+    }
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i].used) return list[i].hero;
+    }
+    return null;
+  }
+
+  function selectLockHero(hero, closeList) {
+    if (!lockDlg || !hero) return;
+    lockDlg.heroId = Number(hero.id);
+    lockDlg.heroQuery = hero.name || '';
+    lockDlg.heroOpen = false;
+    lockDlg.highlight = -1;
+    lockDlg.serverMsg = '';
+    paintLockDialog();
+  }
+
+  function openLockDialog(hero) {
+    if (!store || !store.state || quickBusy) return;
+    var d = store.state.draft || {};
+    if (d.status !== 'running') {
+      if (!store.connected) toast('DRAFT IS NOT RUNNING', 'warn');
+      return;
+    }
+    var view = store.stepView();
+    var step = view.step;
+    if (view.isPrep || !step || (step.action !== 'ban' && step.action !== 'pick')) return;
+    if (step.side !== 'blue' && step.side !== 'red') return;
+    var side = step.side;
+    var action = step.action;
+    var total = sequenceCounts(store.state.sequence || [], side)[action];
+    var locks = locksFor(store.state, side, action);
+    var occupied = {};
+    for (var i = 0; i < locks.length; i++) if (locks[i]) occupied[Number(locks[i].slot)] = true;
+    var slot = 0;
+    for (var s = 1; s <= total; s++) {
+      if (!occupied[s]) {
+        slot = s;
+        break;
+      }
+    }
+    if (!slot) {
+      toast('No free ' + seatLabel(side, action) + ' slot is left.', 'warn');
+      return;
+    }
+    if (!hero || store.usedHeroIds().has(Number(hero.id))) {
+      toast('ALREADY USED!', 'warn');
+      return;
+    }
+    var playerIndex = -1;
+    var spellId = '';
+    if (action === 'pick') {
+      var taken = lockTakenPlayers(store.state, side, slot);
+      playerIndex = -1;
+      for (var p = 0; p < 5; p++) {
+        if (!taken[p]) {
+          playerIndex = p;
+          break;
+        }
+      }
+      if (playerIndex < 0) playerIndex = 0;
+      spellId = defaultSpellFor(store.state, side, playerIndex);
+    }
+    lockDlg = {
+      expectedStep: d.step,
+      turnIndex: view.turnIndex,
+      side: side,
+      action: action,
+      heroId: Number(hero.id),
+      heroQuery: hero.name || '',
+      heroOpen: false,
+      highlight: -1,
+      slot: slot,
+      playerIndex: playerIndex,
+      spellId: spellId,
+      openedAt: Date.now(),
+      busy: false,
+      serverMsg: ''
+    };
+    $('lockError').hidden = true;
+    $('lockError').textContent = '';
+    $('lockModal').hidden = false;
+    $('lockHeroSearch').setAttribute('aria-expanded', 'false');
+    paintLockDialog();
+    setTimeout(function () {
+      if (!lockDlg) return;
+      try {
+        $('lockConfirmBtn').focus();
+      } catch (focusErr) {
+        /* ignore */
+      }
+    }, 0);
+  }
+
+  // Re-opens a locked pick to change only its player and battle spell.
+  // Hero, slot and order are fixed; the server keeps the same uniqueness rules.
+  function openEditPickDialog(side, slot) {
+    if (!store || !store.state || quickBusy) return;
+    if (side !== 'blue' && side !== 'red') return;
+    var d = store.state.draft || {};
+    if (d.status !== 'running' && d.status !== 'paused') return;
+    var locks = locksFor(store.state, side, 'pick');
+    var lock = findLock(locks, slot);
+    if (!lock || lock.skipped || !lock.heroId) return;
+    var view = store.stepView();
+    lockDlg = {
+      mode: 'edit',
+      expectedStep: d.step,
+      turnIndex: view.turnIndex,
+      side: side,
+      action: 'pick',
+      editSlot: Number(slot),
+      heroId: Number(lock.heroId),
+      heroQuery: '',
+      heroOpen: false,
+      highlight: -1,
+      slot: Number(slot),
+      playerIndex: lock.playerIndex >= 0 ? Number(lock.playerIndex) : 0,
+      spellId: lock.spellId ? String(lock.spellId) : '',
+      openedAt: Date.now(),
+      busy: false,
+      serverMsg: ''
+    };
+    $('lockError').hidden = true;
+    $('lockError').textContent = '';
+    $('lockModal').hidden = false;
+    $('lockHeroSearch').setAttribute('aria-expanded', 'false');
+    paintLockDialog();
+    setTimeout(function () {
+      if (!lockDlg) return;
+      try {
+        $('lockConfirmBtn').focus();
+      } catch (focusErr) {
+        /* ignore */
+      }
+    }, 0);
+  }
+
+  function closeLockDialog(refocus) {
+    var modal = $('lockModal');
+    if (modal && !modal.hidden) modal.hidden = true;
+    lockDlg = null;
+    var list = $('lockHeroList');
+    if (list) {
+      list.hidden = true;
+      clear(list);
+    }
+    $('lockHeroSearch').setAttribute('aria-expanded', 'false');
+    if (refocus) setTimeout(refocusGrid, 0);
+  }
+
+  function refocusGrid() {
+    var grid = $('quickHeroGrid');
+    if (!grid) return;
+    var tiles = grid.querySelectorAll('.hero-tile');
+    for (var i = 0; i < tiles.length; i++) {
+      if (!tiles[i].disabled) {
+        try {
+          tiles[i].focus();
+        } catch (focusErr) {
+          /* ignore */
+        }
+        return;
+      }
+    }
+    try {
+      $('quickSearch').focus();
+    } catch (focusErr2) {
+      /* ignore */
+    }
+  }
+
+  function lockValidation() {
+    if (!lockDlg || !store || !store.state) return { ok: false, msg: 'The draft is not ready.' };
+    var st = store.state;
+    var d = st.draft || {};
+    var isEdit = lockDlg.mode === 'edit';
+    if (isEdit) {
+      if (d.status !== 'running' && d.status !== 'paused') return { ok: false, msg: 'The draft is not running.' };
+      var totalE = sequenceCounts(st.sequence || [], lockDlg.side).pick;
+      if (lockDlg.slot < 1 || lockDlg.slot > totalE) return { ok: false, msg: 'That pick slot is not valid.' };
+      var cur = findLock(locksFor(st, lockDlg.side, 'pick'), lockDlg.slot);
+      if (!cur || cur.skipped || Number(cur.heroId) !== Number(lockDlg.heroId)) {
+        return { ok: false, msg: 'That pick no longer exists.' };
+      }
+    } else {
+      if (d.status !== 'running') return { ok: false, msg: 'The draft is not running.' };
+      var view = store.stepView();
+      if (view.isPrep || !view.step || d.step !== lockDlg.expectedStep ||
+        view.step.action !== lockDlg.action || view.step.side !== lockDlg.side) {
+        return { ok: false, msg: 'The draft has moved on.' };
+      }
+      var hero = store.hero(lockDlg.heroId);
+      if (!hero) return { ok: false, msg: 'Choose a hero from the list.' };
+      if (store.usedHeroIds().has(Number(hero.id))) return { ok: false, msg: 'That hero is already used.' };
+      var total = sequenceCounts(st.sequence || [], lockDlg.side)[lockDlg.action];
+      if (lockDlg.slot < 1 || lockDlg.slot > total) return { ok: false, msg: 'Choose a valid order slot.' };
+      if (findLock(locksFor(st, lockDlg.side, lockDlg.action), lockDlg.slot)) {
+        return { ok: false, msg: 'Order ' + lockDlg.slot + ' is already taken.' };
+      }
+    }
+    if (lockDlg.action === 'pick') {
+      if (lockDlg.playerIndex < 0 || lockDlg.playerIndex > 4) {
+        return { ok: false, msg: 'Choose a player for this pick.' };
+      }
+      var taken = lockTakenPlayers(st, lockDlg.side, lockDlg.slot);
+      if (taken[lockDlg.playerIndex]) return { ok: false, msg: 'That player is already assigned to another pick.' };
+      if (lockDlg.spellId && !store.spell(lockDlg.spellId)) {
+        return { ok: false, msg: 'Choose a valid battle spell.' };
+      }
+    }
+    return { ok: true, msg: '' };
+  }
+
+  function paintLockHeroList() {
+    var list = $('lockHeroList');
+    clear(list);
+    if (!lockDlg) return;
+    var open = !!lockDlg.heroOpen;
+    list.hidden = !open;
+    $('lockHeroSearch').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) return;
+    var items = lockFilteredHeroes(lockDlg.heroQuery);
+    if (!items.length) {
+      list.appendChild(el('div', 'combo-empty', 'No heroes match.'));
+      return;
+    }
+    var renderIdx = 0;
+    for (var i = 0; i < items.length; i++) {
+      (function (item, idx) {
+        var hero = item.hero;
+        var btn = el('button', 'combo-item' + (Number(hero.id) === Number(lockDlg.heroId) ? ' selected' : '') +
+          (idx === lockDlg.highlight ? ' active' : '') + (item.used ? ' used' : ''));
+        btn.type = 'button';
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', Number(hero.id) === Number(lockDlg.heroId) ? 'true' : 'false');
+        btn.disabled = item.used;
+        var thumb = el('span', 'combo-thumb');
+        mountThumb(thumb, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'tile-fb');
+        btn.appendChild(thumb);
+        var nameEl = el('span', 'combo-name', hero.name || 'Unnamed');
+        btn.appendChild(nameEl);
+        var roleLine = (hero.role || '') + (hero.role2 ? ' / ' + hero.role2 : '');
+        btn.appendChild(el('span', 'combo-role', item.used ? 'USED' : roleLine));
+        btn.addEventListener('mousedown', function (ev) {
+          ev.preventDefault();
+        });
+        btn.addEventListener('click', function () {
+          selectLockHero(hero, true);
+        });
+        list.appendChild(btn);
+        renderIdx++;
+      })(items[i], i);
+    }
+    return renderIdx;
+  }
+
+  function paintLockDialog() {
+    if (!lockDlg || !store || !store.state) return;
+    var st = store.state;
+    var d = st.draft || {};
+    var action = lockDlg.action;
+    var side = lockDlg.side;
+    var isEdit = lockDlg.mode === 'edit';
+    var view = store.stepView();
+    var total = sequenceCounts(st.sequence || [], side)[action];
+    var locks = locksFor(st, side, action);
+    var occupied = {};
+    for (var i = 0; i < locks.length; i++) if (locks[i]) occupied[Number(locks[i].slot)] = true;
+
+    // Header: "BLUE · PICK 2 of 2".
+    var overlay = $('lockModal');
+    var overCls = 'modal-overlay lock-overlay ' + (side === 'red' ? 'side-red' : 'side-blue');
+    if (overlay.className !== overCls) overlay.className = overCls;
+    var title = isEdit
+      ? sideUpper(side) + ' · EDIT PICK ' + lockDlg.slot
+      : sideUpper(side) + ' · ' + String(action).toUpperCase();
+    if (!isEdit && view.slotsInTurn > 1) {
+      title += ' ' + ((view.slotInTurn || 0) + 1) + ' of ' + view.slotsInTurn;
+    }
+    setText($('lockTitle'), title);
+
+    // Left: hero portrait, name, role tags.
+    var hero = store.hero(lockDlg.heroId);
+    var portrait = $('lockPortrait');
+    clear(portrait);
+    var art = hero ? (hero.portrait || hero.avatar || hero.img) : '';
+    if (hero && DraftKit.isSafeUrl(art)) {
+      var img = el('img');
+      img.alt = hero.name || 'Hero';
+      img.decoding = 'async';
+      img.style.objectPosition = DraftKit.cropPosition(hero);
+      img.src = art;
+      img.addEventListener('error', function () {
+        if (img.parentNode !== portrait) return;
+        clear(portrait);
+        portrait.appendChild(el('div', 'lock-portrait-fb', initialsOf(hero.name, 'HERO')));
+      });
+      portrait.appendChild(img);
+    } else {
+      portrait.appendChild(el('div', 'lock-portrait-fb', hero ? initialsOf(hero.name, 'HERO') : 'HERO'));
+    }
+    setText($('lockHeroName'), hero ? (hero.name || 'Hero') : 'No hero selected');
+    var roles = $('lockRoles');
+    clear(roles);
+    if (hero) {
+      if (hero.role) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role), hero.role));
+      if (hero.role2) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role2), hero.role2));
+    }
+
+    // Hero combobox (hidden while editing an existing pick: the hero is fixed).
+    var search = $('lockHeroSearch');
+    $('lockHeroField').hidden = isEdit;
+    if (isEdit) {
+      $('lockHeroList').hidden = true;
+      search.setAttribute('aria-expanded', 'false');
+    } else {
+      if (document.activeElement !== search) setVal(search, lockDlg.heroQuery);
+      paintLockHeroList();
+    }
+
+    // Player + spell only for picks.
+    $('lockPlayerField').hidden = action !== 'pick';
+    $('lockSpellField').hidden = action !== 'pick';
+    if (action === 'pick') {
+      var team = st[side] || {};
+      var players = team.players || [];
+      var taken = lockTakenPlayers(st, side, lockDlg.slot);
+      var sel = $('lockPlayer');
+      clear(sel);
+      for (var p = 0; p < 5; p++) {
+        var pl = players[p] || {};
+        var opt = makeSeqOption(String(p), (p + 1) + '. ' + (pl.name || ('Player ' + (p + 1))) +
+          (pl.role ? ' — ' + pl.role : ''));
+        if (taken[p]) opt.disabled = true;
+        sel.appendChild(opt);
+      }
+      setVal(sel, String(lockDlg.playerIndex));
+      var curPlayer = (lockDlg.playerIndex >= 0 && lockDlg.playerIndex < players.length)
+        ? (players[lockDlg.playerIndex] || {}) : {};
+      var photo = $('lockPlayerPhoto');
+      clear(photo);
+      if (DraftKit.isSafeUrl(curPlayer.img)) {
+        var pimg = el('img');
+        pimg.alt = curPlayer.name || 'Player';
+        pimg.decoding = 'async';
+        pimg.src = curPlayer.img;
+        pimg.addEventListener('error', function () {
+          if (pimg.parentNode !== photo) return;
+          clear(photo);
+          photo.appendChild(el('span', 'lock-player-initials', initialsOf(curPlayer.name, 'P')));
+        });
+        photo.appendChild(pimg);
+      } else {
+        photo.appendChild(el('span', 'lock-player-initials', initialsOf(curPlayer.name, 'P')));
+      }
+      setText($('lockPlayerName'), curPlayer.name || ('Player ' + (lockDlg.playerIndex + 1)));
+      setText($('lockPlayerRole'), curPlayer.role || '—');
+
+      // Battle spells: None + every spell in Spell Pool order.
+      var spellsHost = $('lockSpells');
+      clear(spellsHost);
+      var noneBtn = el('button', 'lock-spell' + (lockDlg.spellId === '' ? ' selected' : ''));
+      noneBtn.type = 'button';
+      noneBtn.setAttribute('aria-pressed', lockDlg.spellId === '' ? 'true' : 'false');
+      var noneIco = el('span', 'lock-spell-ico none', '∅');
+      noneBtn.appendChild(noneIco);
+      noneBtn.appendChild(el('span', 'lock-spell-name', 'None'));
+      noneBtn.addEventListener('click', function () {
+        if (!lockDlg) return;
+        lockDlg.spellId = '';
+        lockDlg.serverMsg = '';
+        paintLockDialog();
+      });
+      spellsHost.appendChild(noneBtn);
+      var spellList = store.spells || [];
+      for (var sp = 0; sp < spellList.length; sp++) {
+        (function (spell) {
+          var id = String(spell.id || '');
+          var btn = el('button', 'lock-spell' + (lockDlg.spellId === id ? ' selected' : ''));
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed', lockDlg.spellId === id ? 'true' : 'false');
+          var ico = el('span', 'lock-spell-ico');
+          if (DraftKit.isSafeUrl(spell.img)) {
+            var simg = el('img');
+            simg.alt = spell.name || id;
+            simg.decoding = 'async';
+            simg.src = spell.img;
+            simg.addEventListener('error', function () {
+              if (simg.parentNode !== ico) return;
+              clear(ico);
+              ico.textContent = singleLetter(spell.name || id, '?');
+            });
+            ico.appendChild(simg);
+          } else {
+            ico.textContent = singleLetter(spell.name || id, '?');
+          }
+          btn.appendChild(ico);
+          btn.appendChild(el('span', 'lock-spell-name', spell.name || id));
+          btn.addEventListener('click', function () {
+            if (!lockDlg) return;
+            lockDlg.spellId = id;
+            lockDlg.serverMsg = '';
+            paintLockDialog();
+          });
+          spellsHost.appendChild(btn);
+        })(spellList[sp]);
+      }
+    }
+
+    // ORDER segmented control 1..N (fixed while editing an existing pick).
+    var orderHost = $('lockOrder');
+    clear(orderHost);
+    orderHost.parentNode.hidden = isEdit;
+    if (!isEdit) {
+      for (var o = 1; o <= total; o++) {
+        (function (slotNum) {
+          var btn = el('button', 'lock-order-btn' + (lockDlg.slot === slotNum ? ' selected' : ''));
+          btn.type = 'button';
+          btn.textContent = String(slotNum);
+          btn.setAttribute('aria-pressed', lockDlg.slot === slotNum ? 'true' : 'false');
+          btn.setAttribute('aria-label', 'Order ' + slotNum);
+          btn.disabled = !!occupied[slotNum];
+          btn.addEventListener('click', function () {
+            if (!lockDlg) return;
+            lockDlg.slot = slotNum;
+            lockDlg.serverMsg = '';
+            paintLockDialog();
+          });
+          orderHost.appendChild(btn);
+        })(o);
+      }
+    }
+
+    // Confirm enablement + inline error.
+    var check = lockValidation();
+    var confirmBtn = $('lockConfirmBtn');
+    confirmBtn.disabled = !check.ok || !!lockDlg.busy;
+    confirmBtn.textContent = '';
+    var confirmLabel = isEdit ? (lockDlg.busy ? 'Saving… ' : 'Save Pick ') : (lockDlg.busy ? 'Locking… ' : 'Confirm ');
+    confirmBtn.appendChild(document.createTextNode(confirmLabel));
+    var hint = el('span', 'key-hint', 'Enter');
+    confirmBtn.appendChild(hint);
+    var errBox = $('lockError');
+    var msg = lockDlg.serverMsg || (!check.ok ? check.msg : '');
+    errBox.hidden = !msg;
+    setText(errBox, msg || '');
+    updateLockClock();
+  }
+
+  function confirmLock() {
+    if (!lockDlg || lockDlg.busy) return;
+    var check = lockValidation();
+    if (!check.ok) {
+      lockDlg.serverMsg = '';
+      paintLockDialog();
+      return;
+    }
+    var dlg = lockDlg;
+    dlg.busy = true;
+    dlg.serverMsg = '';
+    paintLockDialog();
+    var isEdit = dlg.mode === 'edit';
+    var payload = isEdit
+      ? { playerIndex: dlg.playerIndex, spellId: dlg.spellId || '' }
+      : {
+        expectedStep: dlg.expectedStep,
+        heroId: dlg.heroId,
+        slot: dlg.slot,
+        playerIndex: dlg.action === 'pick' ? dlg.playerIndex : -1,
+        spellId: dlg.action === 'pick' ? (dlg.spellId || '') : ''
+      };
+    var method = isEdit ? 'PATCH' : 'POST';
+    var path = isEdit
+      ? '/api/draft/picks/' + encodeURIComponent(dlg.side) + '/' + dlg.slot
+      : '/api/draft/lock';
+    api(method, path, payload).then(function (res) {
+      if (lockDlg === dlg) closeLockDialog(true);
+      toast(isEdit ? 'Pick updated' : (dlg.action === 'pick' ? 'Pick locked' : 'Ban locked'), 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store && store.state) render();
+        refocusGrid();
+      });
+    }, function (err) {
+      if (lockDlg !== dlg) {
+        if (err && err.code !== 'STALE_STEP') fail(err);
+        return;
+      }
+      dlg.busy = false;
+      if (err && err.auth) return;
+      if (err && err.code === 'STALE_STEP') {
+        // The server's current step is no longer the one this dialog was
+        // opened for: the turn ended (timeout, skip or another operator).
+        closeLockDialog(true);
+        toast("Time's up – step skipped", 'warn');
+        return;
+      }
+      dlg.serverMsg = lockErrorMessage(err && err.code) || (err && err.message) || 'Request failed';
+      paintLockDialog();
+    });
+  }
+
+  function handleLockDialogKey(ev) {
+    if (!lockDlg) return false;
+    var elapsed = Date.now() - lockDlg.openedAt;
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeLockDialog(true);
+      return true;
+    }
+    if (ev.key === 'Tab') {
+      var modal = $('lockModal');
+      var nodes = modal.querySelectorAll('button, input, select, [tabindex]:not([tabindex="-1"])');
+      var focusables = [];
+      for (var i = 0; i < nodes.length; i++) {
+        if (!nodes[i].disabled && !nodes[i].hidden && nodes[i].offsetParent !== null) focusables.push(nodes[i]);
+      }
+      if (!focusables.length) return true;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      var active = document.activeElement;
+      if (ev.shiftKey) {
+        if (active === first || !modal.contains(active)) {
+          ev.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !modal.contains(active)) {
+        ev.preventDefault();
+        first.focus();
+      }
+      return true;
+    }
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (elapsed < 250) return true;
+      var target = ev.target;
+      if (target === $('lockHeroSearch')) {
+        var hero = lockHighlightedHero();
+        if (hero) selectLockHero(hero, true);
+        try {
+          $('lockConfirmBtn').focus();
+        } catch (focusErr) {
+          /* ignore */
+        }
+        return true;
+      }
+      if (target === $('lockCancelBtn')) {
+        closeLockDialog(true);
+        return true;
+      }
+      confirmLock();
+      return true;
+    }
+    return false;
+  }
+
+  // Called on every server state render: close the dialog if the step, turn or
+  // running status changed underneath the operator.
+  function syncLockDialog(st) {
+    if (!lockDlg || lockDlg.busy || !st) return;
+    var d = st.draft || {};
+    var view = store.stepView();
+    if (lockDlg.mode === 'edit') {
+      // Editing a locked pick stays valid across turn changes, but not once
+      // the draft is reset/idle/done or that pick disappears.
+      if (d.status !== 'running' && d.status !== 'paused') {
+        closeLockDialog(true);
+        toast('Draft is not running – dialog closed', 'warn');
+        return;
+      }
+      var cur = findLock(locksFor(st, lockDlg.side, 'pick'), lockDlg.editSlot);
+      if (!cur || cur.skipped || Number(cur.heroId) !== Number(lockDlg.heroId)) {
+        closeLockDialog(true);
+        toast('Pick changed – dialog closed', 'warn');
+        return;
+      }
+      paintLockDialog();
+      return;
+    }
+    if (d.status !== 'running') {
+      closeLockDialog(true);
+      toast(d.status === 'paused' ? 'Draft paused – dialog closed' : 'Draft is not running – dialog closed', 'warn');
+      return;
+    }
+    if (view.isPrep || !view.step || d.step !== lockDlg.expectedStep || view.turnIndex !== lockDlg.turnIndex ||
+      view.step.action !== lockDlg.action || view.step.side !== lockDlg.side) {
+      closeLockDialog(true);
+      toast('Turn changed – dialog closed', 'warn');
+      return;
+    }
+    paintLockDialog();
+  }
+
+  function updateLockClock() {
+    var box = $('lockClock');
+    if (!box) return;
+    if (!lockDlg || !store || !store.state) return;
+    var ms = store.remainingMs();
+    var secs = Math.max(0, Math.ceil(ms / 1000));
+    var text = DraftKit.clockText(ms);
+    if (box.textContent !== text) box.textContent = text;
+    var d = store.state.draft || {};
+    var live = store.timerLive();
+    var cls = 'lock-clock';
+    if (live) {
+      if (secs <= 5) cls += ' crit';
+      else if (secs <= 10) cls += ' warn';
+    }
+    if (d.status === 'paused') cls += ' frozen';
+    if (box.className !== cls) box.className = cls;
+    var liveBox = $('lockLive');
+    var lc = 'lock-live' + (live ? '' : ' frozen');
+    if (liveBox.className !== lc) liveBox.className = lc;
+  }
+
+  function heroTile(hero, used, disabled, allow) {
+    var tile = el('button', 'hero-tile');
+    tile.type = 'button';
+    tile.disabled = !!disabled;
+    if (used) tile.classList.add('used');
+    var roleLine = (hero.role || '') + (hero.role2 ? ' / ' + hero.role2 : '');
+    tile.title = (hero.name || 'Hero') + (roleLine ? ' — ' + roleLine : '');
+    var thumb = el('div', 'tile-thumb');
+    mountThumb(thumb, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'tile-fb');
+    if (hero.tier) thumb.appendChild(el('span', 'tile-tier tier-' + hero.tier, hero.tier + ' TIER'));
+    if (used) thumb.appendChild(el('span', 'tile-used', 'USED'));
+    tile.appendChild(thumb);
+    var body = el('div', 'tile-body');
+    body.appendChild(el('div', 'tile-name', hero.name || 'Unnamed'));
+    body.appendChild(el('div', 'tile-role', roleLine || 'No role'));
+    tile.appendChild(body);
+    tile.addEventListener('click', function () {
+      if (!allow) return;
+      openLockDialog(hero);
+    });
+    return tile;
+  }
+
+  function renderQuickGrid(st, allow) {
+    var grid = $('quickHeroGrid');
+    clear(grid);
+    if (grid.classList) grid.classList.toggle('locked', !allow);
+    var heroes = store.heroes || [];
+    var list = filterHeroes(heroes, quickFilter, sortOf(st));
+    if (!heroes.length) {
+      grid.appendChild(el('div', 'empty-state', 'No heroes in the pool yet. Add heroes on the Hero Pool page first.'));
+      setText($('quickCount'), '0 HEROES');
+      return;
+    }
+    var used = store.usedHeroIds();
+    for (var i = 0; i < list.length; i++) {
+      var hero = list[i];
+      var isUsed = used.has(Number(hero.id));
+      grid.appendChild(heroTile(hero, isUsed, !allow || isUsed || quickBusy, allow));
+    }
+    if (!list.length) grid.appendChild(el('div', 'empty-state', 'No heroes match the current search or role filter.'));
+    setText($('quickCount'), list.length + ' OF ' + heroes.length + (heroes.length === 1 ? ' HERO' : ' HEROES'));
+  }
+
+  function renderQuick(st) {
+    var d = st.draft || {};
+    var status = d.status || 'idle';
+    var view = store.stepView();
+    var step = view.step;
+    // Only a running draft on a ban/pick step accepts hero clicks. Prep,
+    // swap, pause, idle and done all lock the grid.
+    var liveStep = status === 'running' && !view.isPrep && !!step && (step.action === 'ban' || step.action === 'pick');
+    var allow = liveStep;
+    var ctx = $('quickContext');
+    var cls = 'context-line';
+    var text;
+    if (status === 'idle') {
+      text = 'IDLE — START THE DRAFT TO BEGIN.';
+    } else if (status === 'done') {
+      cls += ' done';
+      text = 'DONE — DRAFT COMPLETE. UNDO OR RESET TO CONTINUE.';
+    } else if (status === 'paused') {
+      cls += ' warn';
+      text = 'PAUSED — RESUME TO CONTINUE THE CURRENT TURN.';
+    } else if (view.isPrep) {
+      cls += ' warn';
+      text = 'RUNNING — PREP COUNTDOWN. FIRST TURN: ' + stepLabel(step) + '.';
+    } else if (step && step.action === 'swap') {
+      cls += ' swap';
+      text = 'RUNNING — SWAP PHASE. REARRANGE PLAYERS ABOVE, THEN FINISH SWAP.';
+    } else if (liveStep) {
+      cls += ' live';
+      text = 'RUNNING — ' + (turnStatusText(view, status) || stepLabel(step)) +
+        '. CLICK A HERO TO REVIEW & CONFIRM THE LOCK.';
+    } else {
+      text = 'RUNNING — WAITING FOR THE NEXT TURN…';
+    }
+    if (ctx.className !== cls) ctx.className = cls;
+    if (ctx.textContent !== text) ctx.textContent = text;
+    renderQuickGrid(st, allow);
+  }
+
+  function renderDraft(st) {
+    renderPhaseSteps(st);
+    renderBoard(st);
+    renderSwapArea(st);
+    renderQuick(st);
+    refreshButtons();
+  }
+
+  // ---------------------------------------------------------------------
+  // Timer & Rules form
+  // ---------------------------------------------------------------------
+  function readTimerForm() {
+    var fields = [
+      ['setBanTimer', 'banTimer', 'Ban timer'],
+      ['setPickTimer', 'pickTimer', 'Pick timer'],
+      ['setSwapTimer', 'swapTimer', 'Swap timer'],
+      ['setPrepTimer', 'prepTimer', 'Preparation timer'],
+      ['setOvertimeTimer', 'overtimeTimer', 'Overtime timer']
+    ];
+    var out = {};
+    for (var i = 0; i < fields.length; i++) {
+      var node = $(fields[i][0]);
+      var raw = String(node.value).trim();
+      if (!/^\d+$/.test(raw)) {
+        return { error: fields[i][2] + ' must be a whole number of seconds between 0 and ' + MAX_TIMER + '.' };
+      }
+      var n = parseInt(raw, 10);
+      if (!isFinite(n) || n < 0 || n > MAX_TIMER) {
+        return { error: fields[i][2] + ' must be between 0 and ' + MAX_TIMER + ' seconds.' };
+      }
+      out[fields[i][1]] = n;
+    }
+    out.autoAdvance = $('setAutoAdvance').checked;
+    out.soundAlerts = $('setSoundAlerts').checked;
+    out.warnAt10 = $('setWarnAt10').checked;
+    out.critAt5 = $('setCritAt5').checked;
+    out.onTimeout = $('setOnTimeout').value === 'random' ? 'random' : 'skip';
+    return { value: out };
+  }
+
+  function syncTimerForm(st) {
+    if (dirty.timer || !st) return;
+    var s = st.settings || {};
+    setVal($('setBanTimer'), String(s.banTimer != null ? s.banTimer : 0));
+    setVal($('setPickTimer'), String(s.pickTimer != null ? s.pickTimer : 0));
+    setVal($('setSwapTimer'), String(s.swapTimer != null ? s.swapTimer : 0));
+    setVal($('setPrepTimer'), String(s.prepTimer != null ? s.prepTimer : 0));
+    setVal($('setOvertimeTimer'), String(s.overtimeTimer != null ? s.overtimeTimer : 0));
+    $('setAutoAdvance').checked = s.autoAdvance !== false;
+    $('setSoundAlerts').checked = s.soundAlerts !== false;
+    $('setWarnAt10').checked = s.warnAt10 !== false;
+    $('setCritAt5').checked = s.critAt5 !== false;
+    var t = s.onTimeout === 'random' ? 'random' : 'skip';
+    if ($('setOnTimeout').value !== t) $('setOnTimeout').value = t;
+  }
+
+  function markTimerDirty() {
+    if (dirty.timer) return;
+    dirty.timer = true;
+    refreshButtons();
+  }
+
+  function saveSettings() {
+    var btn = $('btnSaveSettings');
+    if (busy(btn)) return;
+    var res = readTimerForm();
+    if (res.error) {
+      toast(res.error, 'err');
+      return;
+    }
+    setBusy(btn, true);
+    api('PATCH', '/api/settings', res.value).then(function (resp) {
+      dirty.timer = false;
+      toast('Timer & rules saved', 'ok');
+      return waitRevision(resp && resp.revision).then(function () {
+        if (store.state) render();
+      });
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Ban/Pick Order editor
+  // ---------------------------------------------------------------------
+  function seqLockedNow() {
+    var st = store && store.state;
+    return !st || !st.draft || st.draft.status !== 'idle';
+  }
+
+  function normTimer(v) {
+    if (v === undefined || v === null || String(v).trim() === '') return '';
+    return String(v).trim();
+  }
+
+  function loadSeqFromState() {
+    var turns = (store.state && store.state.sequence) || [];
+    seqDraft = [];
+    for (var i = 0; i < turns.length; i++) {
+      var t = turns[i] || {};
+      var item = {
+        side: t.side === 'red' ? 'red' : (t.side === 'both' ? 'both' : 'blue'),
+        action: t.action === 'pick' ? 'pick' : (t.action === 'swap' ? 'swap' : 'ban'),
+        count: turnCountOf(t)
+      };
+      if (t.timerSec !== undefined && t.timerSec !== null) item.timerSec = Number(t.timerSec);
+      seqDraft.push(item);
+    }
+  }
+
+  function seqEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].side !== b[i].side || a[i].action !== b[i].action) return false;
+      if (turnCountOf(a[i]) !== turnCountOf(b[i])) return false;
+      if (normTimer(a[i].timerSec) !== normTimer(b[i].timerSec)) return false;
+    }
+    return true;
+  }
+
+  function markSeqDirty() {
+    dirty.seq = true;
+    refreshButtons();
+  }
+
+  function updateSeqCount() {
+    setText($('seqCountText'), sequenceSummary(seqDraft || []));
+  }
+
+  // turnsError mirrors the engine's sequence validation so the operator gets
+  // an immediate, specific reason before the request is sent.
+  function turnsError(turns) {
+    if (!turns || !turns.length) return 'Add at least one turn before saving the order.';
+    var picks = { blue: 0, red: 0 };
+    var swapAt = -1;
+    var prevKey = '';
+    for (var i = 0; i < turns.length; i++) {
+      var t = turns[i] || {};
+      if (t.action === 'swap') {
+        if (swapAt >= 0) return 'Only one swap turn is allowed.';
+        if (i !== turns.length - 1) return 'A swap turn must be the very last turn.';
+        if (t.side !== 'both') return 'A swap turn applies to both sides.';
+        if (Number(t.count) !== 1) return 'A swap turn cannot have a count above 1.';
+        swapAt = i;
+        prevKey = '';
+      } else {
+        if (t.side !== 'blue' && t.side !== 'red') return 'Turn ' + (i + 1) + ' needs a side.';
+        if (t.action !== 'ban' && t.action !== 'pick') return 'Turn ' + (i + 1) + ' needs an action.';
+        var rawC = String(t.count === undefined || t.count === null ? '' : t.count).trim();
+        if (!/^\d+$/.test(rawC)) return 'Turn ' + (i + 1) + ' count must be a whole number from 1 to 5.';
+        var c = parseInt(rawC, 10);
+        if (c < 1 || c > 5) return 'Turn ' + (i + 1) + ' count must be between 1 and 5.';
+        var key = t.side + '|' + t.action;
+        if (key === prevKey) {
+          return 'Turn ' + i + ' and turn ' + (i + 1) +
+            ' are the same side and action. Merge them into one turn with a higher count.';
+        }
+        prevKey = key;
+        if (t.action === 'pick') picks[t.side] += c;
+      }
+      var rawT = normTimer(t.timerSec);
+      if (rawT !== '') {
+        if (!/^\d+$/.test(rawT)) return 'Turn ' + (i + 1) + ' timer override must be a whole number of seconds.';
+        var ts = parseInt(rawT, 10);
+        if (ts < 0 || ts > MAX_TIMER) {
+          return 'Turn ' + (i + 1) + ' timer override must be between 0 and ' + MAX_TIMER + ' seconds.';
+        }
+      }
+    }
+    if (picks.blue > 5 || picks.red > 5) return 'Each side can have at most 5 pick slots.';
+    return '';
+  }
+
+  function turnsPayload(turns) {
+    var out = [];
+    for (var i = 0; i < turns.length; i++) {
+      var t = turns[i] || {};
+      var item = {
+        side: t.action === 'swap' ? 'both' : t.side,
+        action: t.action,
+        count: t.action === 'swap' ? 1 : parseInt(String(t.count), 10)
+      };
+      var rawT = normTimer(t.timerSec);
+      if (rawT !== '') item.timerSec = parseInt(rawT, 10);
+      out.push(item);
+    }
+    return out;
+  }
+
+  function renderOrder(st) {
+    var locked = seqLockedNow();
+    if (!seqDraft) loadSeqFromState();
+    if (locked && dirty.seq) {
+      dirty.seq = false;
+      loadSeqFromState();
+    }
+    if (!dirty.seq && !seqEqual(seqDraft, st.sequence || [])) loadSeqFromState();
+    renderSeqEditor(st);
+    updateSeqCount();
+  }
+
+  function makeSeqOption(value, label) {
+    var o = el('option', '', label);
+    o.value = value;
+    return o;
+  }
+
+  function seqRow(i, locked, isCurrent) {
+    var turn = seqDraft[i];
+    var isSwap = turn.action === 'swap';
+    var row = el('div', 'seq-row turn-row' + (isCurrent ? ' is-current' : '') + (isSwap ? ' is-swap' : ''));
+    row.appendChild(el('div', 'seq-num', String(i + 1)));
+
+    // Side.
+    var sideSel = el('select', 'inp seq-side side-' + (isSwap ? 'both' : (turn.side || 'blue')));
+    sideSel.setAttribute('aria-label', 'Turn ' + (i + 1) + ' side');
+    if (isSwap) {
+      sideSel.appendChild(makeSeqOption('both', 'Both sides'));
+      sideSel.value = 'both';
+      sideSel.disabled = true;
+    } else {
+      sideSel.appendChild(makeSeqOption('blue', 'Blue side'));
+      sideSel.appendChild(makeSeqOption('red', 'Red side'));
+      sideSel.value = turn.side === 'red' ? 'red' : 'blue';
+      sideSel.disabled = locked;
+      sideSel.addEventListener('change', function () {
+        seqDraft[i].side = sideSel.value === 'red' ? 'red' : 'blue';
+        markSeqDirty();
+        renderSeqEditor(store.state);
+        updateSeqCount();
+      });
+    }
+
+    // Action. Swap rows are created only with "+ Swap Phase" and stay swap.
+    var actSel = el('select', 'inp seq-act');
+    actSel.setAttribute('aria-label', 'Turn ' + (i + 1) + ' action');
+    actSel.appendChild(makeSeqOption('ban', 'Ban'));
+    actSel.appendChild(makeSeqOption('pick', 'Pick'));
+    if (isSwap) actSel.appendChild(makeSeqOption('swap', 'Swap phase'));
+    actSel.value = turn.action;
+    actSel.disabled = locked || isSwap;
+    actSel.addEventListener('change', function () {
+      var v = actSel.value === 'pick' ? 'pick' : 'ban';
+      seqDraft[i].action = v;
+      markSeqDirty();
+      renderSeqEditor(store.state);
+      updateSeqCount();
+    });
+
+    // Count (1-5, always 1 for swap).
+    var countInp = el('input', 'inp seq-count');
+    countInp.type = 'number';
+    countInp.min = '1';
+    countInp.max = '5';
+    countInp.step = '1';
+    countInp.inputMode = 'numeric';
+    countInp.value = isSwap ? '1' : String(turnCountOf(turn));
+    countInp.disabled = locked || isSwap;
+    countInp.setAttribute('aria-label', 'Turn ' + (i + 1) + ' slot count');
+    countInp.title = isSwap ? 'A swap turn is always one slot' : 'Slots in this turn (1–5), sharing one timer';
+    countInp.addEventListener('input', function () {
+      seqDraft[i].count = countInp.value;
+      markSeqDirty();
+      updateSeqCount();
+    });
+
+    // Optional timer override for this turn only.
+    var timerInp = el('input', 'inp seq-timer');
+    timerInp.type = 'number';
+    timerInp.min = '0';
+    timerInp.max = String(MAX_TIMER);
+    timerInp.step = '1';
+    timerInp.inputMode = 'numeric';
+    timerInp.placeholder = 'Default';
+    timerInp.value = normTimer(turn.timerSec);
+    timerInp.disabled = locked;
+    timerInp.setAttribute('aria-label', 'Turn ' + (i + 1) + ' timer override in seconds');
+    timerInp.title = 'Optional timer override for this turn only (blank uses the action timer)';
+    timerInp.addEventListener('input', function () {
+      seqDraft[i].timerSec = timerInp.value;
+      markSeqDirty();
+    });
+
+    var tools = el('div', 'seq-tools');
+    var up = el('button', 'seq-btn', '↑');
+    up.type = 'button';
+    up.title = 'Move turn up';
+    up.setAttribute('aria-label', 'Move turn ' + (i + 1) + ' up');
+    up.disabled = locked || i === 0 || isSwap;
+    up.addEventListener('click', function () {
+      if (i === 0 || isSwap) return;
+      var tmp = seqDraft[i - 1];
+      seqDraft[i - 1] = seqDraft[i];
+      seqDraft[i] = tmp;
+      markSeqDirty();
+      renderSeqEditor(store.state);
+      updateSeqCount();
+    });
+
+    var down = el('button', 'seq-btn', '↓');
+    down.type = 'button';
+    down.title = 'Move turn down';
+    down.setAttribute('aria-label', 'Move turn ' + (i + 1) + ' down');
+    var nextIsSwap = i + 1 < seqDraft.length && seqDraft[i + 1].action === 'swap';
+    down.disabled = locked || isSwap || i === seqDraft.length - 1 || nextIsSwap;
+    down.addEventListener('click', function () {
+      if (i >= seqDraft.length - 1 || nextIsSwap || isSwap) return;
+      var tmp = seqDraft[i + 1];
+      seqDraft[i + 1] = seqDraft[i];
+      seqDraft[i] = tmp;
+      markSeqDirty();
+      renderSeqEditor(store.state);
+      updateSeqCount();
+    });
+
+    var remove = el('button', 'seq-btn', '✕');
+    remove.type = 'button';
+    remove.title = 'Remove turn';
+    remove.setAttribute('aria-label', 'Remove turn ' + (i + 1));
+    remove.disabled = locked;
+    remove.addEventListener('click', function () {
+      seqDraft.splice(i, 1);
+      markSeqDirty();
+      renderSeqEditor(store.state);
+      updateSeqCount();
+    });
+
+    tools.appendChild(up);
+    tools.appendChild(down);
+    tools.appendChild(remove);
+
+    row.appendChild(sideSel);
+    row.appendChild(actSel);
+    row.appendChild(countInp);
+    row.appendChild(timerInp);
+    row.appendChild(tools);
+    return row;
+  }
+
+  function renderSeqEditor(st) {
+    var host = $('seqEditor');
+    var locked = seqLockedNow();
+    var current = -1;
+    var d = st && st.draft;
+    if (d && (d.status === 'running' || d.status === 'paused')) {
+      var view = store.stepView();
+      current = view.isPrep ? 0 : view.turnIndex;
+    }
+    var sig = (locked ? 'L' : 'U') + '|' + current + '|' + JSON.stringify(seqDraft || []);
+    if (host.getAttribute('data-sig') === sig) return;
+    host.setAttribute('data-sig', sig);
+    clear(host);
+    if (!seqDraft || !seqDraft.length) {
+      host.appendChild(el('div', 'seq-empty', 'No turns yet. Use the buttons below to add bans, picks or a swap phase.'));
+      return;
+    }
+    for (var i = 0; i < seqDraft.length; i++) host.appendChild(seqRow(i, locked, current === i));
+  }
+
+  function addSeqStep(spec) {
+    if (seqLockedNow()) return;
+    if (!seqDraft) loadSeqFromState();
+    var parts = String(spec || '').split('-');
+    var hasSwap = false;
+    for (var i = 0; i < seqDraft.length; i++) if (seqDraft[i].action === 'swap') hasSwap = true;
+    if (parts[0] === 'swap') {
+      if (hasSwap) {
+        toast('Only one swap turn is allowed, and it is always last.', 'warn');
+        return;
+      }
+      seqDraft.push({ side: 'both', action: 'swap', count: 1 });
+    } else if ((parts[0] === 'blue' || parts[0] === 'red') && (parts[1] === 'ban' || parts[1] === 'pick')) {
+      // Insert before a trailing swap turn.
+      var at = seqDraft.length;
+      if (at > 0 && seqDraft[at - 1].action === 'swap') at--;
+      var prev = at > 0 ? seqDraft[at - 1] : null;
+      if (prev && prev.action === parts[1] && prev.side === parts[0]) {
+        // Adjacent identical turns are invalid: extend the existing turn.
+        var c = turnCountOf(prev);
+        if (c >= 5) {
+          toast('A turn can hold at most 5 slots.', 'warn');
+          return;
+        }
+        prev.count = c + 1;
+      } else {
+        if (seqDraft.length >= 200) {
+          toast('That sequence is too long.', 'warn');
+          return;
+        }
+        seqDraft.splice(at, 0, { side: parts[0], action: parts[1], count: 1 });
+      }
+    } else return;
+    markSeqDirty();
+    renderSeqEditor(store.state);
+    updateSeqCount();
+    var rows = $('seqEditor').querySelectorAll('.seq-row');
+    if (rows.length) rows[Math.min(rows.length - 1, seqDraft.length - 1)].scrollIntoView({ block: 'nearest' });
+  }
+
+  function applyPreset(name, btn) {
+    if (seqLockedNow() || busy(btn)) return;
+    var run = function () {
+      if (busy(btn)) return;
+      setBusy(btn, true);
+      api('POST', '/api/sequence/preset/' + encodeURIComponent(name), {}).then(function (res) {
+        dirty.seq = false;
+        toast('Sequence preset applied', 'ok');
+        return waitRevision(res && res.revision).then(function () {
+          if (store.state) render();
+        });
+      }).catch(fail).then(function () {
+        setBusy(btn, false);
+      });
+    };
+    if (dirty.seq) {
+      askConfirm({
+        title: 'Apply Preset',
+        message: 'Replace your unsaved custom order with this preset? Unsaved turns will be lost.',
+        okText: 'Apply Preset'
+      }).then(function (ok) {
+        if (ok) run();
+      });
+    } else {
+      run();
+    }
+  }
+
+  function saveOrder() {
+    var btn = $('btnSaveOrder');
+    if (busy(btn) || seqLockedNow()) return;
+    var err = turnsError(seqDraft || []);
+    if (err) {
+      toast(err, 'err');
+      return;
+    }
+    var turns = turnsPayload(seqDraft || []);
+    setBusy(btn, true);
+    api('PUT', '/api/sequence', { turns: turns }).then(function (res) {
+      dirty.seq = false;
+      toast('Ban/pick order saved', 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store.state) render();
+      });
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Teams: identity, logos and the five player rows per side
+  // ---------------------------------------------------------------------
+  function markTeamDirty(side) {
+    if (dirty.team[side]) return;
+    dirty.team[side] = true;
+    refreshButtons();
+  }
+
+  function readTeamForm(side) {
+    var name = $(side + 'Name').value.trim();
+    var code = $(side + 'Code').value.trim();
+    var scoreRaw = $(side + 'Score').value.trim();
+    if (!name) return { error: sideTitle(side) + ' team name cannot be empty.' };
+    if (Array.from(code).length > 4) return { error: 'Short code must be at most 4 characters.' };
+    if (!/^\d+$/.test(scoreRaw)) return { error: 'Win score must be a whole number (0 or more).' };
+    var score = parseInt(scoreRaw, 10);
+    if (!isFinite(score) || score < 0) return { error: 'Win score must be a whole number (0 or more).' };
+    return { value: { name: name, code: code, score: score } };
+  }
+
+  function renderTeamLogo(side, team) {
+    var img = $(side + 'LogoImg');
+    var fb = $(side + 'LogoFb');
+    var url = (team && team.logo) || '';
+    var label = String((team && (team.code || team.name)) || sideTitle(side)).trim().slice(0, 4).toUpperCase() || 'TEAM';
+    if (fb.textContent !== label) fb.textContent = label;
+    var ok = !!url && DraftKit.isSafeUrl(url) && logoFailed[side] !== url;
+    if (ok) {
+      if (img.getAttribute('src') !== url) img.src = url;
+      img.hidden = false;
+      fb.hidden = true;
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+      fb.hidden = false;
+    }
+  }
+
+  function syncTeamForm(side, st) {
+    var team = st[side] || {};
+    if (!dirty.team[side]) {
+      setVal($(side + 'Name'), team.name || '');
+      setVal($(side + 'Code'), team.code || '');
+      setVal($(side + 'Score'), String(team.score != null ? team.score : 0));
+    }
+    renderTeamLogo(side, team);
+  }
+
+  function saveTeam(side) {
+    var btn = $('btnSaveTeam' + sideTitle(side));
+    if (busy(btn)) return;
+    var res = readTeamForm(side);
+    if (res.error) {
+      toast(res.error, 'err');
+      return;
+    }
+    setBusy(btn, true);
+    api('PATCH', '/api/teams/' + side, res.value).then(function (resp) {
+      dirty.team[side] = false;
+      toast(sideTitle(side) + ' team saved', 'ok');
+      return waitRevision(resp && resp.revision).then(function () {
+        if (store.state) render();
+      });
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function resetTeam(side) {
+    dirty.team[side] = false;
+    if (store.state) syncTeamForm(side, store.state);
+    refreshButtons();
+  }
+
+  function uploadLogo(side) {
+    var input = $(side + 'LogoFile');
+    var f = input.files && input.files[0];
+    input.value = '';
+    if (!f) return;
+    logoFailed[side] = '';
+    var fd = new FormData();
+    fd.append('file', f);
+    api('POST', '/api/teams/' + side + '/logo', fd).then(function () {
+      toast(sideTitle(side) + ' team logo updated', 'ok');
+    }).catch(fail);
+  }
+
+  function removeLogo(side) {
+    var team = (store.state && store.state[side]) || {};
+    if (!team.logo) {
+      toast('No team logo to remove.', 'info');
+      return;
+    }
+    api('DELETE', '/api/teams/' + side + '/logo').then(function () {
+      logoFailed[side] = '';
+      toast(sideTitle(side) + ' team logo removed', 'ok');
+    }).catch(fail);
+  }
+
+  function updateRowState(row) {
+    row.root.classList.toggle('dirty', row.dirty);
+    row.saveBtn.disabled = !row.dirty || busy(row.saveBtn);
+    row.resetBtn.disabled = !row.dirty || busy(row.resetBtn);
+  }
+
+  function markRowDirty(row) {
+    if (row.dirty) return;
+    row.dirty = true;
+    updateRowState(row);
+  }
+
+  function refreshRowSpells(row) {
+    var spells = (store && store.spells) || [];
+    var sigParts = [];
+    var i;
+    for (i = 0; i < spells.length; i++) sigParts.push(spells[i].id + '\u0001' + (spells[i].name || ''));
+    var sig = sigParts.join('\u0002');
+    if (row.spellSig === sig) return;
+    var prev = row.spellSel.value;
+    row.spellSig = sig;
+    clear(row.spellSel);
+    row.spellSel.appendChild(makeSeqOption('', 'None'));
+    for (i = 0; i < spells.length; i++) {
+      row.spellSel.appendChild(makeSeqOption(spells[i].id, spells[i].name || spells[i].id));
+    }
+    if (row.dirty && prev && store.spell(prev)) row.spellSel.value = prev;
+  }
+
+  function renderPlayerPhoto(row, p) {
+    var url = (p && p.img) || '';
+    var ok = !!url && DraftKit.isSafeUrl(url) && row.badImg !== url;
+    var label = initialsOf(p && p.name, 'P' + (row.i + 1));
+    if (row.fb.textContent !== label) row.fb.textContent = label;
+    if (ok) {
+      if (row.img.getAttribute('src') !== url) row.img.src = url;
+      row.img.hidden = false;
+      row.fb.hidden = true;
+    } else {
+      row.img.hidden = true;
+      row.img.removeAttribute('src');
+      row.fb.hidden = false;
+    }
+    row.removeBtn.disabled = !url;
+  }
+
+  function syncPlayerRow(row, st, force) {
+    if (!st) return;
+    var team = st[row.side] || {};
+    var p = (team.players && team.players[row.i]) || {};
+    renderPlayerPhoto(row, p);
+    refreshRowSpells(row);
+    if (!row.dirty || force) {
+      setVal(row.nameInp, p.name || '');
+      var role = PLAYER_ROLES.indexOf(p.role) >= 0 ? p.role : DEFAULT_ROLES[row.i];
+      if (row.roleSel.value !== role) row.roleSel.value = role;
+      var spell = p.spell && store.spell(p.spell) ? p.spell : '';
+      if (row.spellSel.value !== spell) row.spellSel.value = spell;
+    }
+    updateRowState(row);
+  }
+
+  function savePlayerRow(row) {
+    var btn = row.saveBtn;
+    if (busy(btn)) return;
+    var name = row.nameInp.value.trim();
+    var role = row.roleSel.value;
+    var spell = row.spellSel.value || '';
+    if (PLAYER_ROLES.indexOf(role) < 0) {
+      toast('Choose a valid player role.', 'err');
+      return;
+    }
+    if (spell && !store.spell(spell)) {
+      toast('That spell no longer exists. Pick another one.', 'err');
+      return;
+    }
+    setBusy(btn, true);
+    api('PUT', '/api/teams/' + row.side + '/players/' + row.i, { name: name, role: role, spell: spell }).then(function (resp) {
+      row.dirty = false;
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' saved', 'ok');
+      return waitRevision(resp && resp.revision).then(function () {
+        if (store.state) render();
+      });
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function uploadPlayerPhoto(row) {
+    var f = row.fileInput.files && row.fileInput.files[0];
+    row.fileInput.value = '';
+    if (!f || row.photoBusy) return;
+    row.photoBusy = true;
+    row.badImg = '';
+    var fd = new FormData();
+    fd.append('file', f);
+    api('POST', '/api/teams/' + row.side + '/players/' + row.i + '/photo', fd).then(function () {
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' photo updated', 'ok');
+    }).catch(function (err) {
+      if (err && err.auth) return;
+      fail(err);
+    }).then(function () {
+      row.photoBusy = false;
+    });
+  }
+
+  function removePlayerPhoto(row) {
+    if (!store.state) return;
+    var team = store.state[row.side] || {};
+    var p = team.players && team.players[row.i];
+    if (!p || !p.img) return;
+    api('DELETE', '/api/teams/' + row.side + '/players/' + row.i + '/photo').then(function () {
+      row.badImg = '';
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' photo removed', 'ok');
+    }).catch(fail);
+  }
+
+  function makePlayerRow(side, i) {
+    var row = { side: side, i: i, dirty: false, badImg: '', spellSig: null, photoBusy: false };
+    row.root = el('div', 'player-row');
+
+    var photoCol = el('div', 'player-photo-col');
+    var photo = el('div', 'player-photo');
+    row.img = el('img', 'photo-img');
+    row.img.alt = '';
+    row.img.hidden = true;
+    row.fb = el('div', 'photo-fb');
+    photo.appendChild(row.img);
+    photo.appendChild(row.fb);
+    photo.appendChild(el('span', 'photo-num', '#' + (i + 1)));
+    row.img.addEventListener('error', function () {
+      var failed = row.img.getAttribute('src');
+      if (failed) row.badImg = failed;
+      row.img.hidden = true;
+      row.fb.hidden = false;
+    });
+    photoCol.appendChild(photo);
+
+    var photoBtns = el('div', 'photo-btns');
+    row.uploadBtn = el('button', 'btn btn-ghost', 'Photo');
+    row.uploadBtn.type = 'button';
+    row.uploadBtn.title = 'Upload player photo';
+    row.removeBtn = el('button', 'btn btn-ghost', 'Remove');
+    row.removeBtn.type = 'button';
+    row.removeBtn.title = 'Remove player photo';
+    photoBtns.appendChild(row.uploadBtn);
+    photoBtns.appendChild(row.removeBtn);
+    photoCol.appendChild(photoBtns);
+    row.fileInput = el('input');
+    row.fileInput.type = 'file';
+    row.fileInput.accept = 'image/*';
+    row.fileInput.hidden = true;
+    photoCol.appendChild(row.fileInput);
+    row.root.appendChild(photoCol);
+
+    var fields = el('div', 'player-fields');
+
+    var nameField = el('label', 'field name');
+    nameField.appendChild(el('span', 'lbl', 'Player ' + (i + 1) + ' name'));
+    row.nameInp = el('input', 'inp');
+    row.nameInp.type = 'text';
+    row.nameInp.maxLength = 40;
+    row.nameInp.autocomplete = 'off';
+    row.nameInp.placeholder = 'Player name';
+    nameField.appendChild(row.nameInp);
+    fields.appendChild(nameField);
+
+    var roleField = el('label', 'field role');
+    roleField.appendChild(el('span', 'lbl', 'Role'));
+    row.roleSel = el('select', 'inp');
+    for (var r = 0; r < PLAYER_ROLES.length; r++) {
+      row.roleSel.appendChild(makeSeqOption(PLAYER_ROLES[r], PLAYER_ROLES[r]));
+    }
+    row.roleSel.value = DEFAULT_ROLES[i];
+    roleField.appendChild(row.roleSel);
+    fields.appendChild(roleField);
+
+    var spellField = el('label', 'field spell');
+    spellField.appendChild(el('span', 'lbl', 'Battle spell'));
+    row.spellSel = el('select', 'inp');
+    spellField.appendChild(row.spellSel);
+    fields.appendChild(spellField);
+    row.root.appendChild(fields);
+
+    var actions = el('div', 'player-actions');
+    actions.appendChild(el('span', 'dirty-dot'));
+    row.saveBtn = el('button', 'btn btn-gold btn-sm', 'Save');
+    row.saveBtn.type = 'button';
+    row.resetBtn = el('button', 'btn btn-ghost btn-sm', 'Reset');
+    row.resetBtn.type = 'button';
+    actions.appendChild(row.saveBtn);
+    actions.appendChild(row.resetBtn);
+    row.root.appendChild(actions);
+
+    row.nameInp.addEventListener('input', function () {
+      markRowDirty(row);
+    });
+    row.roleSel.addEventListener('change', function () {
+      markRowDirty(row);
+    });
+    row.spellSel.addEventListener('change', function () {
+      markRowDirty(row);
+    });
+    row.saveBtn.addEventListener('click', function () {
+      savePlayerRow(row);
+    });
+    row.resetBtn.addEventListener('click', function () {
+      row.dirty = false;
+      syncPlayerRow(row, store.state, true);
+      refreshButtons();
+    });
+    row.uploadBtn.addEventListener('click', function () {
+      row.fileInput.click();
+    });
+    row.fileInput.addEventListener('change', function () {
+      uploadPlayerPhoto(row);
+    });
+    row.removeBtn.addEventListener('click', function () {
+      removePlayerPhoto(row);
+    });
+    row.roleSel.value = DEFAULT_ROLES[i];
+    return row;
+  }
+
+  function buildPlayerRows(side) {
+    var host = $(side + 'Players');
+    clear(host);
+    playerRows[side] = [];
+    for (var i = 0; i < 5; i++) {
+      var row = makePlayerRow(side, i);
+      playerRows[side].push(row);
+      host.appendChild(row.root);
+    }
+  }
+
+  function renderTeam(side, st) {
+    syncTeamForm(side, st);
+    var rows = playerRows[side] || [];
+    for (var i = 0; i < rows.length; i++) syncPlayerRow(rows[i], st, false);
+  }
+
+  // ---------------------------------------------------------------------
+  // Button enable/disable state
+  // ---------------------------------------------------------------------
+  function refreshButtons() {
+    var st = store && store.state;
+    var loaded = !!st;
+    var d = loaded ? (st.draft || {}) : {};
+    var status = loaded ? (d.status || 'idle') : 'idle';
+    var view = loaded ? store.stepView() : { step: null, index: -1, total: 0, isPrep: false };
+    var swapActive = inSwapPhase(st);
+    var history = (d.history && d.history.length) || 0;
+    var i;
+
+    // State-aware command buttons (invalid ones are disabled, not hidden):
+    // Idle = Start; Running = Pause, Skip, Undo, Reset;
+    // Paused = Resume, Undo, Reset; Done = Undo, Reset.
+    setBtn($('btnStart'), !loaded || status !== 'idle');
+    setBtn($('btnPause'), !loaded || status !== 'running');
+    setBtn($('btnResume'), !loaded || status !== 'paused');
+    setBtn($('btnSkipSlot'), !loaded || status !== 'running' || view.isPrep);
+    setBtn($('btnSkipTurn'), !loaded || status !== 'running' || view.isPrep);
+    setBtn($('btnUndo'), !loaded || history === 0);
+    setBtn($('btnReset'), !loaded || status === 'idle');
+    setBtn($('btnFinishSwap'), !swapActive);
+
+    setBtn($('btnSaveSettings'), !dirty.timer);
+    setBtn($('btnResetSettings'), !dirty.timer);
+    $('settingsDirty').hidden = !dirty.timer;
+
+    var locked = !loaded || status !== 'idle';
+    setBtn($('presetRanked'), locked);
+    setBtn($('presetTournament'), locked);
+    setBtn($('presetLegacy'), locked);
+    var addBtns = $('seqAddBar').querySelectorAll('button');
+    for (i = 0; i < addBtns.length; i++) setBtn(addBtns[i], locked);
+    setBtn($('btnSaveOrder'), locked || !dirty.seq);
+    setBtn($('btnResetOrder'), !dirty.seq);
+    $('orderLockedHint').hidden = !locked;
+    $('seqDirtyPill').hidden = !dirty.seq;
+
+    for (i = 0; i < SIDES.length; i++) {
+      var side = SIDES[i];
+      var word = sideTitle(side);
+      setBtn($('btnSaveTeam' + word), !dirty.team[side]);
+      setBtn($('btnResetTeam' + word), !dirty.team[side]);
+      $(side + 'TeamDirty').hidden = !dirty.team[side];
+      var rows = playerRows[side] || [];
+      for (var r = 0; r < rows.length; r++) updateRowState(rows[r]);
+    }
+
+    setBtn($('btnSaveTournament'), !dirty.tour);
+    setBtn($('btnResetTournament'), !dirty.tour);
+    $('tourDirty').hidden = !dirty.tour;
+
+    // Swap Sides is idle-only; in any other state the button explains why.
+    var swapLocked = !loaded || sidesLocked(st);
+    var hint = $('swapSidesHint');
+    var why = !loaded ? '' : (status !== 'idle' || swapLocked ? 'Reset the draft first' : '');
+    setBtn($('btnSwapSides'), swapLocked);
+    setBtn($('btnSwapSidesBlue'), swapLocked);
+    setBtn($('btnSwapSidesRed'), swapLocked);
+    setBtn($('btnNextGame'), !loaded);
+    if (hint) {
+      hint.hidden = !why;
+      if (why) setText(hint, why + ' — sides can only swap while the draft is idle.');
+    }
+    renderAdminChevrons(st, status);
+
+    setBtn($('btnBackup'), false);
+    setBtn($('btnRestore'), false);
+    refreshHeroesBadge();
+  }
+
+  // refreshHeroesBadge shows "N new heroes available" in the admin header.
+  function refreshHeroesBadge() {
+    var badge = $('heroesBadge');
+    if (!badge) return;
+    var info = store && store.heroBadge ? store.heroBadge() : null;
+    if (!info) {
+      badge.hidden = true;
+      return;
+    }
+    badge.hidden = false;
+    setText(badge, info.count + (info.count === 1 ? ' new hero available' : ' new heroes available'));
+    badge.title = 'Source: ' + info.source + ' · click to review';
+  }
+
+  // renderAdminChevrons mirrors the on-air active-side indicator inside the
+  // Draft Control status block.
+  function renderAdminChevrons(st, status) {
+    var host = $('dcChev');
+    if (!host) return;
+    clear(host);
+    var d = (st && st.draft) || {};
+    var view = st ? store.stepView() : null;
+    if (!view || view.isPrep || !view.step || status === 'idle' || status === 'done') return;
+    var side = view.step.side;
+    var paused = status === 'paused';
+    var sides = side === 'both' ? ['blue', 'red'] : [side];
+    for (var k = 0; k < sides.length; k++) {
+      var cluster = el('span', 'admin-chevrons ' + sides[k] + (paused ? ' paused' : ''));
+      for (var i = 0; i < 5; i++) cluster.appendChild(el('span', 'chevron'));
+      host.appendChild(cluster);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Hero Pool: filters, cards, add/edit modal, delete
+  // ---------------------------------------------------------------------
+  function buildChips(host, filter, rerender) {
+    clear(host);
+    var roles = [''].concat(HERO_ROLES);
+    for (var i = 0; i < roles.length; i++) {
+      (function (role) {
+        var btn = el('button', 'chip' + (filter.role === role ? ' active' : ''), role || 'All');
+        btn.type = 'button';
+        btn.setAttribute('data-role', role || 'all');
+        btn.addEventListener('click', function () {
+          filter.role = role;
+          var all = host.querySelectorAll('.chip');
+          for (var k = 0; k < all.length; k++) all[k].classList.toggle('active', all[k] === btn);
+          rerender();
+        });
+        host.appendChild(btn);
+      })(roles[i]);
+    }
+  }
+
+  function renderSortSelects(st) {
+    if (sortPendingValue !== null) return;
+    var sort = sortOf(st);
+    var qs = $('quickSort');
+    var ps = $('poolSort');
+    if (qs.value !== sort) qs.value = sort;
+    if (ps.value !== sort) ps.value = sort;
+  }
+
+  function onSortChange() {
+    var val = this.value === 'alpha' ? 'alpha' : 'id';
+    var st = store && store.state;
+    if (st && sortOf(st) === val && sortPendingValue === null) return;
+    sortPendingValue = val;
+    api('PATCH', '/api/settings', { heroSortOrder: val }).then(function (res) {
+      return waitRevision(res && res.revision);
+    }).catch(function (err) {
+      if (err && !err.auth) fail(err);
+    }).then(function () {
+      sortPendingValue = null;
+      if (store && store.state) {
+        renderSortSelects(store.state);
+        renderHeroPool(store.state);
+        renderQuick(store.state);
+      }
+    });
+  }
+
+  function heroCard(hero) {
+    var card = el('div', 'hero-card');
+    var main = el('button', 'hc-main');
+    main.type = 'button';
+    main.title = 'Edit ' + (hero.name || 'hero');
+    var thumb = el('div', 'hc-thumb');
+    // Admin grids show the small square avatar (hero.avatar / legacy img).
+    mountThumb(thumb, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'hc-fb');
+    if (hero.tier) thumb.appendChild(el('span', 'tile-tier tier-' + hero.tier, hero.tier + ' TIER'));
+    main.appendChild(thumb);
+    var body = el('div', 'hc-body');
+    body.appendChild(el('div', 'hc-name', hero.name || 'Unnamed'));
+    var roles = el('div', 'hc-roles');
+    if (hero.role) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role), hero.role));
+    if (hero.role2) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role2), hero.role2));
+    if (!hero.role) roles.appendChild(el('span', 'role-tag', 'No role'));
+    body.appendChild(roles);
+    body.appendChild(el('div', 'hc-lanes', (hero.lanes && hero.lanes.length) ? hero.lanes.join(' · ') : 'No lanes set'));
+    main.appendChild(body);
+    if (hero.needsTier) card.classList.add('needs-tier');
+    main.addEventListener('click', function () {
+      openHeroModal(hero);
+    });
+    card.appendChild(main);
+    var actions = el('div', 'hc-actions');
+    var edit = el('button', 'btn btn-ghost', 'Edit');
+    edit.type = 'button';
+    edit.addEventListener('click', function () {
+      openHeroModal(hero);
+    });
+    var del = el('button', 'btn btn-danger', 'Delete');
+    del.type = 'button';
+    del.addEventListener('click', function () {
+      deleteHero(hero);
+    });
+    actions.appendChild(edit);
+    actions.appendChild(del);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function deleteHero(hero) {
+    askConfirm({
+      title: 'Delete Hero',
+      message: 'Delete "' + (hero.name || 'this hero') + '" from the hero pool? Existing draft slots that use this hero will fall back to a placeholder. This cannot be undone.',
+      okText: 'Delete Hero',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      api('DELETE', '/api/heroes/' + encodeURIComponent(String(hero.id))).then(function () {
+        toast('Hero deleted', 'ok');
+      }).catch(fail);
+    });
+  }
+
+  function renderHeroPool(st) {
+    var grid = $('heroPoolGrid');
+    clear(grid);
+    var heroes = (store && store.heroes) || [];
+    if (!heroes.length) {
+      grid.appendChild(el('div', 'empty-state', 'No heroes in the pool yet. Use "Add Hero" to create the first one.'));
+      setText($('poolCount'), '0 heroes');
+      renderSortSelects(st);
+      return;
+    }
+    var list = filterHeroes(heroes, poolFilter, sortOf(st));
+    for (var i = 0; i < list.length; i++) grid.appendChild(heroCard(list[i]));
+    if (!list.length) grid.appendChild(el('div', 'empty-state', 'No heroes match the current search or role filter.'));
+    setText($('poolCount'), 'Showing ' + list.length + ' of ' + heroes.length + (heroes.length === 1 ? ' hero' : ' heroes'));
+    renderSortSelects(st);
+  }
+
+  // --- Hero editor modal ---
+  function revokeHeroPreview() {
+    if (!heroObjectUrl) return;
+    try {
+      URL.revokeObjectURL(heroObjectUrl);
+    } catch (revokeErr) {
+      /* ignore */
+    }
+    heroObjectUrl = null;
+  }
+
+  function heroError(msg) {
+    var box = $('heroFormError');
+    if (msg) {
+      box.textContent = msg;
+      box.hidden = false;
+    } else {
+      box.textContent = '';
+      box.hidden = true;
+    }
+  }
+
+  // heroArtForEdit picks the portrait (falls back to the avatar/legacy img).
+  function heroArtForEdit(hero) {
+    if (!hero) return '';
+    return hero.portrait || hero.avatar || hero.img || '';
+  }
+
+  function updateHeroPreview() {
+    var x = clampInt($('heroCropX').value, 0, 100, 50);
+    var y = clampInt($('heroCropY').value, 0, 100, 50);
+    setText($('heroCropXVal'), x + '%');
+    setText($('heroCropYVal'), y + '%');
+    var img = $('heroPreviewImg');
+    if (!img.hidden) img.style.objectPosition = x + '% ' + y + '%';
+  }
+
+  function openHeroModal(hero) {
+    heroEditing = hero || null;
+    revokeHeroPreview();
+    $('heroModalTitle').textContent = hero ? 'Edit Hero' : 'Add Hero';
+    $('heroName').value = hero ? (hero.name || '') : '';
+    $('heroRole').value = hero && HERO_ROLES.indexOf(hero.role) >= 0 ? hero.role : 'Fighter';
+    $('heroRole2').value = hero && hero.role2 && HERO_ROLES.indexOf(hero.role2) >= 0 ? hero.role2 : '';
+    $('heroTier').value = hero && HERO_TIERS.indexOf(hero.tier) >= 0 ? hero.tier : 'C';
+    var lanes = (hero && hero.lanes) || [];
+    var boxes = $('heroLanes').querySelectorAll('input[type="checkbox"]');
+    for (var i = 0; i < boxes.length; i++) boxes[i].checked = lanes.indexOf(boxes[i].value) >= 0;
+    $('heroCropX').value = hero && typeof hero.cropX === 'number' ? Math.round(hero.cropX) : 50;
+    $('heroCropY').value = hero && typeof hero.cropY === 'number' ? Math.round(hero.cropY) : 50;
+    $('heroFile').value = '';
+    $('heroImageUrl').value = '';
+    $('heroImageHint').textContent = hero
+      ? 'Upload a new icon or paste an image link to replace both image variants. Leave both empty to keep the current image.'
+      : 'Optional. Downloaded, resized and stored locally (avatar ≤ 256 px, portrait ≤ 640 px).';
+    if ($('heroTierHint')) $('heroTierHint').hidden = !(hero && hero.needsTier);
+    renderHeroInfo(hero);
+    var img = $('heroPreviewImg');
+    var fb = $('heroPreviewFb');
+    var url = heroArtForEdit(hero);
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    fb.textContent = ok ? '\u00a0' : 'NO IMAGE';
+    fb.hidden = ok;
+    img.hidden = !ok;
+    if (ok) {
+      img.src = url;
+      img.style.objectPosition = DraftKit.cropPosition({
+        cropX: toInt($('heroCropX').value, 50),
+        cropY: toInt($('heroCropY').value, 50)
+      });
+    } else {
+      img.removeAttribute('src');
+    }
+    updateHeroPreview();
+    heroError('');
+    $('heroModal').hidden = false;
+    setTimeout(function () {
+      try {
+        $('heroName').focus();
+      } catch (focusErr) {
+        /* ignore */
+      }
+    }, 20);
+  }
+
+  // renderHeroInfo shows the source extras read-only (INFO panel).
+  function renderHeroInfo(hero) {
+    var box = $('heroInfoPanel');
+    var body = $('heroInfoBody');
+    if (!box || !body) return;
+    clear(body);
+    var info = hero && hero.info ? hero.info : null;
+    var keys = info ? Object.keys(info) : [];
+    if (!keys.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var val = info[key];
+      var text;
+      if (val === null || val === undefined) continue;
+      if (typeof val === 'object') {
+        try {
+          text = JSON.stringify(val).substring(0, 160);
+        } catch (jsonErr) {
+          text = '(object)';
+        }
+      } else {
+        text = String(val);
+      }
+      var row = el('div', 'info-row');
+      row.appendChild(el('span', 'info-key', key));
+      row.appendChild(el('span', 'info-val', text));
+      body.appendChild(row);
+    }
+  }
+
+  function closeHeroModal() {
+    $('heroModal').hidden = true;
+    heroEditing = null;
+    $('heroFile').value = '';
+    revokeHeroPreview();
+  }
+
+  function saveHero() {
+    var btn = $('heroSaveBtn');
+    if (busy(btn)) return;
+    var editing = heroEditing;
+    var name = $('heroName').value.trim();
+    var role = $('heroRole').value;
+    var role2 = $('heroRole2').value;
+    var tier = $('heroTier').value;
+    var cropX = clampInt($('heroCropX').value, 0, 100, 50);
+    var cropY = clampInt($('heroCropY').value, 0, 100, 50);
+    var lanes = [];
+    var boxes = $('heroLanes').querySelectorAll('input[type="checkbox"]');
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) lanes.push(boxes[i].value);
+    }
+    if (!name) {
+      heroError('Hero name is required.');
+      return;
+    }
+    if (HERO_ROLES.indexOf(role) < 0) {
+      heroError('Choose a valid primary role.');
+      return;
+    }
+    if (role2 && (HERO_ROLES.indexOf(role2) < 0 || role2 === role)) {
+      heroError('Secondary role must be a different valid role.');
+      return;
+    }
+    if (HERO_TIERS.indexOf(tier) < 0) {
+      heroError('Choose a valid tier.');
+      return;
+    }
+    heroError('');
+    var file = $('heroFile').files && $('heroFile').files[0];
+    var imageUrl = $('heroImageUrl').value.trim();
+    var body;
+    if (file) {
+      body = new FormData();
+      body.append('name', name);
+      body.append('role', role);
+      body.append('role2', role2);
+      body.append('tier', tier);
+      body.append('lanes', lanes.join(','));
+      body.append('cropX', String(cropX));
+      body.append('cropY', String(cropY));
+      body.append('file', file);
+    } else {
+      body = { name: name, role: role, role2: role2, tier: tier, lanes: lanes, cropX: cropX, cropY: cropY };
+      if (imageUrl) body.imageUrl = imageUrl;
+    }
+    var path = editing ? '/api/heroes/' + encodeURIComponent(String(editing.id)) : '/api/heroes';
+    setBusy(btn, true);
+    api(editing ? 'PUT' : 'POST', path, body).then(function (res) {
+      setBusy(btn, false);
+      closeHeroModal();
+      toast(editing ? 'Hero updated' : 'Hero added', 'ok');
+      // The server owns the hand-edit markers; re-render from its answer.
+      waitRevision(res && res.revision).then(function () {
+        if (store.state) render();
+      });
+    }, function (err) {
+      setBusy(btn, false);
+      if (err && err.auth) return;
+      heroError((err && err.message) || 'Could not save hero.');
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Spell Pool: ordered list, add/edit modal, delete
+  // ---------------------------------------------------------------------
+  function singleLetter(text, fallback) {
+    var s = String(text || '').trim();
+    return s ? s.charAt(0).toUpperCase() : (fallback || '?');
+  }
+
+  function spellIcon(sp) {
+    var box = el('div', 'spell-icon');
+    var url = (sp && sp.img) || '';
+    if (url && DraftKit.isSafeUrl(url)) {
+      var img = el('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.src = url;
+      img.addEventListener('error', function () {
+        if (img.parentNode !== box) return;
+        clear(box);
+        box.appendChild(el('div', 'spell-icon-fb', singleLetter(sp.name || sp.id, '?')));
+      });
+      box.appendChild(img);
+    } else {
+      box.appendChild(el('div', 'spell-icon-fb', singleLetter(sp.name || sp.id, '?')));
+    }
+    return box;
+  }
+
+  function spellRow(sp, index, total) {
+    var row = el('div', 'spell-row');
+    var order = el('div', 'spell-order');
+    var up = el('button', 'order-btn', '▲');
+    up.type = 'button';
+    up.title = 'Move up';
+    up.setAttribute('aria-label', 'Move ' + (sp.name || sp.id) + ' up');
+    up.disabled = spellOrderBusy || index === 0;
+    up.addEventListener('click', function () {
+      moveSpell(index, -1);
+    });
+    var down = el('button', 'order-btn', '▼');
+    down.type = 'button';
+    down.title = 'Move down';
+    down.setAttribute('aria-label', 'Move ' + (sp.name || sp.id) + ' down');
+    down.disabled = spellOrderBusy || index === total - 1;
+    down.addEventListener('click', function () {
+      moveSpell(index, 1);
+    });
+    order.appendChild(up);
+    order.appendChild(down);
+    row.appendChild(order);
+    row.appendChild(spellIcon(sp));
+    var meta = el('div', 'spell-meta');
+    meta.appendChild(el('div', 'spell-name', sp.name || sp.id));
+    meta.appendChild(el('div', 'spell-id', sp.id));
+    row.appendChild(meta);
+    var actions = el('div', 'spell-actions');
+    var edit = el('button', 'btn btn-ghost btn-sm', 'Edit');
+    edit.type = 'button';
+    edit.addEventListener('click', function () {
+      openSpellModal(sp);
+    });
+    var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+    del.type = 'button';
+    del.addEventListener('click', function () {
+      deleteSpell(sp);
+    });
+    actions.appendChild(edit);
+    actions.appendChild(del);
+    row.appendChild(actions);
+    return row;
+  }
+
+  function renderSpells(st) {
+    var host = $('spellList');
+    clear(host);
+    var spells = (store && store.spells) || [];
+    setText($('spellCount'), spells.length + (spells.length === 1 ? ' spell' : ' spells'));
+    if (!spells.length) {
+      host.appendChild(el('div', 'empty-state', 'No battle spells yet. Use "Add Spell" to create one.'));
+      return;
+    }
+    for (var i = 0; i < spells.length; i++) host.appendChild(spellRow(spells[i], i, spells.length));
+  }
+
+  function moveSpell(index, delta) {
+    if (spellOrderBusy || !store) return;
+    var spells = store.spells || [];
+    var j = index + delta;
+    if (index < 0 || index >= spells.length || j < 0 || j >= spells.length) return;
+    var ids = [];
+    var i;
+    for (i = 0; i < spells.length; i++) ids.push(spells[i].id);
+    var tmp = ids[index];
+    ids[index] = ids[j];
+    ids[j] = tmp;
+    spellOrderBusy = true;
+    if (store.state) renderSpells(store.state);
+    api('PUT', '/api/spells/order', { ids: ids }).then(function (res) {
+      toast('Spell order saved', 'ok');
+      return waitRevision(res && res.revision);
+    }).catch(fail).then(function () {
+      spellOrderBusy = false;
+      if (store.state) render();
+    });
+  }
+
+  function deleteSpell(sp) {
+    askConfirm({
+      title: 'Delete Spell',
+      message: 'Delete "' + (sp.name || sp.id) + '" from the spell pool? Players currently assigned this spell will have it cleared.',
+      okText: 'Delete Spell',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      api('DELETE', '/api/spells/' + encodeURIComponent(sp.id)).then(function () {
+        toast('Spell deleted', 'ok');
+      }).catch(fail);
+    });
+  }
+
+  // --- Spell editor modal ---
+  function revokeSpellPreview() {
+    if (!spellObjectUrl) return;
+    try {
+      URL.revokeObjectURL(spellObjectUrl);
+    } catch (revokeErr) {
+      /* ignore */
+    }
+    spellObjectUrl = null;
+  }
+
+  function spellError(msg) {
+    var box = $('spellFormError');
+    if (msg) {
+      box.textContent = msg;
+      box.hidden = false;
+    } else {
+      box.textContent = '';
+      box.hidden = true;
+    }
+  }
+
+  function openSpellModal(spell) {
+    spellEditing = spell || null;
+    revokeSpellPreview();
+    $('spellModalTitle').textContent = spell ? 'Edit Spell' : 'Add Spell';
+    $('spellName').value = spell ? (spell.name || '') : '';
+    $('spellFile').value = '';
+    $('spellImageUrl').value = '';
+    $('spellFileHint').textContent = spell
+      ? 'Upload a new image or paste an image link to replace the current icon. Leave both empty to keep it.'
+      : 'Optional. The image is downloaded, resized and stored locally by the server.';
+    var img = $('spellPreviewImg');
+    var fb = $('spellPreviewFb');
+    var url = spell && spell.img ? spell.img : '';
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    fb.textContent = singleLetter(spell && (spell.name || spell.id), '?');
+    fb.hidden = ok;
+    img.hidden = !ok;
+    if (ok) img.src = url;
+    else img.removeAttribute('src');
+    spellError('');
+    $('spellModal').hidden = false;
+    setTimeout(function () {
+      try {
+        $('spellName').focus();
+      } catch (focusErr) {
+        /* ignore */
+      }
+    }, 20);
+  }
+
+  function closeSpellModal() {
+    $('spellModal').hidden = true;
+    spellEditing = null;
+    $('spellFile').value = '';
+    revokeSpellPreview();
+  }
+
+  function saveSpell() {
+    var btn = $('spellSaveBtn');
+    if (busy(btn)) return;
+    var editing = spellEditing;
+    var name = $('spellName').value.trim();
+    if (!name) {
+      spellError('Spell name is required.');
+      return;
+    }
+    spellError('');
+    var file = $('spellFile').files && $('spellFile').files[0];
+    var imageUrl = $('spellImageUrl').value.trim();
+    var body;
+    if (file) {
+      body = new FormData();
+      body.append('name', name);
+      body.append('file', file);
+    } else {
+      body = { name: name };
+      if (imageUrl) body.imageUrl = imageUrl;
+    }
+    var path = editing ? '/api/spells/' + encodeURIComponent(editing.id) : '/api/spells';
+    setBusy(btn, true);
+    api(editing ? 'PUT' : 'POST', path, body).then(function () {
+      setBusy(btn, false);
+      closeSpellModal();
+      toast(editing ? 'Spell updated' : 'Spell added', 'ok');
+    }, function (err) {
+      setBusy(btn, false);
+      if (err && err.auth) return;
+      spellError((err && err.message) || 'Could not save spell.');
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Confirmation dialog (promise-based, replaces window.confirm)
+  // ---------------------------------------------------------------------
+  // nextWinnerSel is the "Who won?" segmented choice in the Next Game dialog.
+  var nextWinnerSel = 'blue';
+
+  function setWinnerSeg(winner) {
+    nextWinnerSel = winner || 'none';
+    var host = $('nextWinner');
+    var btns = host ? host.querySelectorAll('.seg-btn') : [];
+    for (var i = 0; i < btns.length; i++) {
+      var active = btns[i].getAttribute('data-winner') === nextWinnerSel;
+      btns[i].classList.toggle('active', active);
+      btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  // winnerForCurrentBlue maps the dialog choice onto a side: "Blue"/"Red"
+  // refer to the teams as they stand NOW, before any swap.
+  function currentWinnerSide(st) {
+    if (nextWinnerSel === 'none') return 'none';
+    return nextWinnerSel === 'red' ? 'red' : 'blue';
+  }
+
+  function askConfirm(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      if (confirmResolve) {
+        var prev = confirmResolve;
+        confirmResolve = null;
+        prev(false);
+      }
+      confirmResolve = resolve;
+      setText($('confirmTitle'), opts.title || 'Confirm');
+      setText($('confirmMessage'), opts.message || '');
+      var okBtn = $('confirmOkBtn');
+      okBtn.textContent = opts.okText || 'Confirm';
+      okBtn.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-gold');
+      $('confirmOptions').hidden = !opts.options;
+      if (opts.options) {
+        $('optMoveScores').checked = true;
+        $('optMovePlayers').checked = true;
+      }
+      $('nextGameOptions').hidden = !opts.nextGame;
+      if (opts.nextGame) {
+        setWinnerSeg('blue');
+        $('optSwapSides').checked = true;
+        $('optIncrementGame').checked = true;
+      }
+      $('confirmModal').hidden = false;
+      setTimeout(function () {
+        try {
+          $('confirmCancelBtn').focus();
+        } catch (focusErr) {
+          /* ignore */
+        }
+      }, 20);
+    });
+  }
+
+  function closeConfirm(result) {
+    var modal = $('confirmModal');
+    if (modal.hidden) {
+      if (confirmResolve) {
+        var stale = confirmResolve;
+        confirmResolve = null;
+        stale(false);
+      }
+      return;
+    }
+    modal.hidden = true;
+    var r = confirmResolve;
+    confirmResolve = null;
+    if (r) r(!!result);
+  }
+
+  // ---------------------------------------------------------------------
+  // Swap Sides & Next Game (team-level, idle-only actions)
+  // ---------------------------------------------------------------------
+  function sidesLocked(st) {
+    if (!st || !st.draft) return true;
+    var d = st.draft;
+    if (d.status !== 'idle') return true;
+    var sides = ['blue', 'red'];
+    for (var i = 0; i < sides.length; i++) {
+      if ((d.bans && d.bans[sides[i]] && d.bans[sides[i]].length) ||
+        (d.picks && d.picks[sides[i]] && d.picks[sides[i]].length)) return true;
+    }
+    return false;
+  }
+
+  function swapSides() {
+    if (!store || !store.state) return;
+    if (sidesLocked(store.state)) {
+      toast('Reset the draft first', 'warn');
+      return;
+    }
+    var st = store.state;
+    askConfirm({
+      title: 'Swap Sides',
+      message: 'Move ' + (st.blue.name || 'Blue Team') + ' to the red side and ' + (st.red.name || 'Red Team') +
+        ' to the blue side? One click, with a 10-second undo.',
+      okText: 'Swap Sides',
+      options: true
+    }).then(function (ok) {
+      if (!ok) return;
+      var moveScores = $('optMoveScores').checked;
+      var movePlayers = $('optMovePlayers').checked;
+      api('POST', '/api/teams/swap-sides', { moveScores: moveScores, movePlayers: movePlayers }).then(function (res) {
+        toast('Sides swapped', 'ok');
+        return waitRevision(res && res.revision).then(function () {
+          if (store.state) render();
+        });
+      }).catch(fail);
+    });
+  }
+
+  function nextGame() {
+    if (!store || !store.state) return;
+    var st = store.state;
+    askConfirm({
+      title: 'Next Game',
+      message: 'Score this game, advance the game number and reset the draft for ' +
+        (st.tournament && st.tournament.match ? st.tournament.match : 'the next game') + '.',
+      okText: 'Start Next Game',
+      nextGame: true
+    }).then(function (ok) {
+      if (!ok) return;
+      var payload = {
+        winner: currentWinnerSide(st),
+        swap: $('optSwapSides').checked,
+        increment: $('optIncrementGame').checked
+      };
+      api('POST', '/api/teams/next-game', payload).then(function (res) {
+        toast('Next game ready', 'ok');
+        return waitRevision(res && res.revision).then(function () {
+          if (store.state) render();
+        });
+      }).catch(fail);
+    });
+  }
+
+// syncOfficialConfigured mirrors the server rule: the official feed needs
+// MLBB_API_APP_ID / SOURCE_IDS / AUTHORIZATION, which the admin cannot see.
+// Until the server reports otherwise the modal starts on Fandom, which needs
+// no credentials.
+var syncOfficialConfigured = false;
+
+// syncState drives the Sync Heroes modal: the last diff, the active tab and
+// the rows the operator ticked.
+var syncState = { diff: null, tab: 'new', selected: {}, job: null, source: 'fandom' };
+
+// heroArtSvg draws a deterministic placeholder portrait for heroes that have
+// no artwork yet, so the sync list always shows something recognisable.
+function heroArtSvg(name) {
+  name = String(name || 'HERO');
+  var initial = initialsOf(name, 'H');
+  var hue = 0;
+  for (var i = 0; i < name.length; i++) hue = (hue * 31 + name.charCodeAt(i)) % 360;
+  var h1 = 'hsl(' + hue + ',45%,32%)';
+  var h2 = 'hsl(' + ((hue + 40) % 360) + ',55%,14%)';
+  // Data-URI SVGs do not need an xmlns; keeping it out also keeps this file
+  // free of external URLs (enforced by web_test.go).
+  var svg =
+    '<svg width="320" height="420" viewBox="0 0 320 420">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="' + h1 + '"/><stop offset="1" stop-color="' + h2 + '"/>' +
+    '</linearGradient></defs>' +
+    '<rect width="320" height="420" fill="url(#g)"/>' +
+    '<circle cx="160" cy="150" r="62" fill="rgba(255,255,255,.10)"/>' +
+    '<path d="M60 420c0-70 44-118 100-118s100 48 100 118z" fill="rgba(255,255,255,.08)"/>' +
+    '<text x="160" y="168" text-anchor="middle" font-family="Chakra Petch, sans-serif" ' +
+    'font-size="54" font-weight="700" fill="rgba(255,226,154,.85)">' + initial + '</text>' +
+    '<text x="160" y="300" text-anchor="middle" font-family="Chakra Petch, sans-serif" ' +
+    'font-size="26" font-weight="600" letter-spacing="2" fill="rgba(255,255,255,.75)">' +
+    name.substring(0, 12).toUpperCase() + '</text>' +
+    '</svg>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+function syncFallbackArt(img, name) {
+  var fallback = heroArtSvg(name);
+  var current = img.getAttribute('src');
+  img.addEventListener('error', function () {
+    if (img.getAttribute('src') === fallback) return;
+    img.src = fallback;
+  });
+  if (!DraftKit.isSafeUrl(current)) img.src = fallback;
+}
+
+function openSyncModal() {
+  $('syncModal').hidden = false;
+  $('syncTabs').hidden = true;
+  $('syncList').textContent = '';
+  $('syncProgress').hidden = true;
+  $('btnHeroImport').disabled = true;
+  syncState.diff = null;
+  syncState.selected = {};
+  syncState.tab = 'new';
+  var source = syncOfficialConfigured ? 'official' : 'fandom';
+  $('syncSource').value = source;
+  syncState.source = source;
+  setText($('syncNotice'), 'Choose a source and press "Check for updates". Tick the heroes to add or update, then press "Import selected" to fetch their images and save them.');
+  setTimeout(function () {
+    try {
+      $('btnHeroCheck').focus();
+    } catch (focusErr) {
+      /* ignore */
+    }
+  }, 20);
+}
+
+    function closeSyncModal() {
+    $('syncModal').hidden = true;
+  }
+
+  function syncProgress(on, text, frac) {
+    var box = $('syncProgress');
+    box.hidden = !on;
+    if (!on) return;
+    setText($('syncProgressText'), text || 'Working…');
+    var fill = $('syncProgressFill');
+    if (typeof frac === 'number') fill.style.width = Math.max(0, Math.min(100, frac * 100)).toFixed(1) + '%';
+    else fill.classList.add('indeterminate');
+  }
+
+  function checkHeroes() {
+    var source = $('syncSource').value === 'fandom' ? 'fandom' : 'official';
+    syncState.source = source;
+    $('btnHeroCheck').disabled = true;
+    $('syncLive').hidden = false;
+    setText($('syncStage'), 'CHECKING');
+    syncProgress(true, 'Checking the ' + source + ' source…', 0.2);
+    // A job gives progress; the job id is polled via /api/jobs/{id} and the
+    // SSE "job" event pushes the same updates.
+    api('POST', '/api/heroes/sync', { source: source }).then(function (res) {
+      syncState.job = res && res.jobId ? res.jobId : null;
+      if (syncState.job) pollJob(syncState.job);
+    }).catch(function (err) {
+      // Fall back to the direct check when a job cannot start.
+      syncProgress(true, 'Checking the ' + source + ' source…', 0.5);
+      api('POST', '/api/heroes/check', { source: source }).then(function (res) {
+        renderSyncDiff(res && res.diff, source);
+        syncProgress(false);
+        $('syncLive').hidden = true;
+        $('btnHeroCheck').disabled = false;
+      }).catch(function (err2) {
+        syncProgress(false);
+        $('syncLive').hidden = true;
+        $('btnHeroCheck').disabled = false;
+        setText($('syncNotice'), (err2 && err2.message) || (err && err.message) || 'The source could not be reached. The local catalog keeps working.');
+      });
+    });
+  }
+
+  function pollJob(id) {
+    var tries = 0;
+    (function tick() {
+      tries++;
+      api('GET', '/api/jobs/' + encodeURIComponent(id)).then(function (job) {
+        if (!job) return;
+        if (job.status === 'failed') {
+          syncProgress(false);
+          $('syncLive').hidden = true;
+          $('btnHeroCheck').disabled = false;
+          setText($('syncNotice'), job.error || 'The source could not be reached. The local catalog keeps working.');
+          return;
+        }
+        if (job.status === 'done') {
+          syncProgress(false);
+          $('syncLive').hidden = true;
+          $('btnHeroCheck').disabled = false;
+          var result = job.result || {};
+          if (result.added !== undefined) {
+            toast('Imported ' + result.added + ' new, ' + result.updated + ' updated heroes', 'ok');
+          }
+          // Ask for a fresh diff so the tabs reflect the new catalog.
+          api('POST', '/api/heroes/check', { source: syncState.source }).then(function (res) {
+            renderSyncDiff(res && res.diff, syncState.source);
+          }).catch(function () {
+            /* keep the previous diff */
+          });
+          return;
+        }
+        var frac = job.total > 0 ? job.done / job.total : 0.35;
+        syncProgress(true, job.message || 'Working…', frac);
+        if (tries < 400) setTimeout(tick, 250);
+      }).catch(function () {
+        if (tries < 3) setTimeout(tick, 400);
+      });
+    })();
+  }
+
+  function syncRows(diff) {
+    var rows = [];
+    var i;
+    if (syncState.tab === 'new') {
+      for (i = 0; i < (diff.new || []).length; i++) rows.push(diff.new[i]);
+    } else if (syncState.tab === 'updated') {
+      for (i = 0; i < (diff.updated || []).length; i++) rows.push(diff.updated[i]);
+    } else if (syncState.tab === 'unchanged') {
+      for (i = 0; i < (diff.unchanged || []).length; i++) rows.push(diff.unchanged[i]);
+    } else {
+      for (i = 0; i < (diff.localOnly || []).length; i++) rows.push(diff.localOnly[i]);
+    }
+    return rows;
+  }
+
+  function renderSyncDiff(diff, source) {
+    if (!diff) return;
+    syncState.diff = diff;
+    syncState.source = source || syncState.source;
+    setText($('syncCountNew'), String((diff.new || []).length));
+    setText($('syncCountUpdated'), String((diff.updated || []).length));
+    setText($('syncCountUnchanged'), String((diff.unchanged || []).length));
+    setText($('syncCountLocal'), String((diff.localOnly || []).length));
+    $('syncTabs').hidden = false;
+    var tabs = $('syncTabs').querySelectorAll('.sync-tab');
+    for (var t = 0; t < tabs.length; t++) {
+      tabs[t].classList.toggle('active', tabs[t].getAttribute('data-tab') === syncState.tab);
+    }
+    // New rows start selected; updated rows start selected too, unless they
+    // only carry hand-edited fields.
+    var rows = syncRows(diff);
+    var list = $('syncList');
+    clear(list);
+    var selectable = syncState.tab === 'new' || syncState.tab === 'updated';
+    var selectedCount = 0;
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].__idx = i;
+      var key = (rows[i].remote && rows[i].remote.id) || ('local:' + rows[i].heroId);
+      if (!(key in syncState.selected)) {
+        syncState.selected[key] = selectable;
+      }
+      if (selectable && syncState.selected[key]) selectedCount++;
+      list.appendChild(syncRow(rows[i], key, selectable));
+    }
+    var importBtn = $('btnHeroImport');
+    importBtn.disabled = selectedCount === 0;
+    setText(importBtn, selectedCount ? 'Import selected (' + selectedCount + ')' : 'Import selected');
+    setText($('syncNotice'), selectedCount + ' of ' + rows.length + ' rows selected in this tab. ' +
+      (syncState.tab === 'unchanged' ? 'Nothing to import here.' : 'Hand-edited fields are kept unless "Overwrite my edits" is ticked.'));
+    if (syncState.tab === 'unchanged' || syncState.tab === 'local') {
+      importBtn.disabled = true;
+    }
+  }
+
+  function syncRow(row, key, selectable) {
+    var item = el('div', 'sync-row ' + (row.status || ''));
+    if (selectable) {
+      var box = el('input', 'sync-check');
+      box.type = 'checkbox';
+      box.checked = !!syncState.selected[key];
+      box.addEventListener('change', function () {
+        syncState.selected[key] = box.checked;
+        var n = 0;
+        var rows = syncRows(syncState.diff);
+        for (var i = 0; i < rows.length; i++) {
+          var k = (rows[i].remote && rows[i].remote.id) || ('local:' + rows[i].heroId);
+          if (syncState.selected[k]) n++;
+        }
+        $('btnHeroImport').disabled = n === 0;
+        setText($('btnHeroImport'), n ? 'Import selected (' + n + ')' : 'Import selected');
+      });
+      item.appendChild(box);
+    } else {
+      item.appendChild(el('span', 'sync-check spacer'));
+    }
+    var remote = row.remote || {};
+    var thumb = el('div', 'sync-thumb');
+    var img = remote.avatarUrl || '';
+    if (row.status === 'local') {
+      // Local-only heroes come from the catalog: show their stored avatar.
+      var local = store.hero ? store.hero(row.heroId) : null;
+      img = local ? (local.avatar || local.img || '') : '';
+    }
+    var im = el('img');
+    im.alt = row.name || '';
+    im.loading = 'lazy';
+    im.decoding = 'async';
+    im.src = img;
+    syncFallbackArt(im, row.name || 'HERO');
+    thumb.appendChild(im);
+    item.appendChild(thumb);
+    var main = el('div', 'sync-main');
+    main.appendChild(el('div', 'sync-name', row.name || '(unnamed)'));
+    var roles = (remote.roles || []).slice(0, 2);
+    if (row.status === 'local') {
+      var lh = store.hero ? store.hero(row.heroId) : null;
+      roles = lh ? [lh.role, lh.role2].filter(Boolean) : [];
+    }
+    if (roles.length) main.appendChild(el('div', 'sync-roles', roles.join(' · ')));
+    if (row.needsTier) main.appendChild(el('div', 'sync-flag', 'NEEDS TIER'));
+    if (row.fields && row.fields.length) {
+      var changes = [];
+      for (var f = 0; f < row.fields.length; f++) {
+        var ch = row.fields[f];
+        changes.push(ch.field + (ch.edited ? ' (edited)' : '') + ': ' + (ch.from || '—') + ' → ' + ch.to);
+      }
+      main.appendChild(el('div', 'sync-changes', changes.join(' · ')));
+    }
+    item.appendChild(main);
+    return item;
+  }
+
+    function importSelected() {
+    if (!syncState.diff) return;
+    var rows = syncRows(syncState.diff);
+    var only = [];
+    for (var i = 0; i < rows.length; i++) {
+      var key = (rows[i].remote && rows[i].remote.id) || '';
+      if (key && syncState.selected[key]) only.push(key);
+    }
+    if (!only.length) return;
+    var btn = $('btnHeroImport');
+    btn.disabled = true;
+    syncProgress(true, 'Importing ' + only.length + ' heroes…', 0.5);
+    api('POST', '/api/heroes/import', {
+      source: syncState.source,
+      only: only,
+      overwriteEdits: $('syncOverwrite').checked,
+      fetchImages: $('syncFetchImages').checked
+    }).then(function (res) {
+      syncProgress(false);
+      var result = (res && res.result) || {};
+      toast('Imported ' + (result.added || 0) + ' new, ' + (result.updated || 0) + ' updated heroes', 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store.state) render();
+      });
+    }).catch(function (err) {
+      syncProgress(false);
+      btn.disabled = false;
+      syncProgress(true, (err && err.message) || 'Import failed', 1);
+      syncProgress(false);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Image assets: stats + "Optimize now"
+  // ---------------------------------------------------------------------
+  function loadAssetStats() {
+    api('GET', '/api/assets/stats').then(function (res) {
+      var stats = (res && res.stats) || {};
+      setText($('dataAssetSize'), humanSize(stats.totalBytes || 0));
+      setText($('dataAssetCount'), String(stats.files || 0));
+      setText($('dataEncoder'), res && res.encoder === 'cwebp' ? 'cwebp (WebP)' : 'Go fallback (JPEG/PNG)');
+    }).catch(function () {
+      setText($('dataAssetSize'), '—');
+    });
+  }
+
+  function humanSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    var units = ['KB', 'MB', 'GB'];
+    var v = n / 1024;
+    var u = 0;
+    while (v >= 1024 && u < units.length - 1) {
+      v /= 1024;
+      u++;
+    }
+    return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[u];
+  }
+
+  function optimizeAssets(dryRun) {
+    var btn = dryRun ? $('btnOptimizeDry') : $('btnOptimize');
+    if (busy(btn)) return;
+    setBusy(btn, true);
+    setText($('optimizeResult'), dryRun ? 'Calculating savings…' : 'Recompressing every stored image…');
+    api('POST', '/api/assets/optimize' + (dryRun ? '?dryRun=1' : ''), {}).then(function (res) {
+      setBusy(btn, false);
+      var r = (res && res.result) || {};
+      var pct = Math.max(0, Math.round((r.savedPct || 0) * 10) / 10);
+      setText($('optimizeResult'), (dryRun ? 'Preview: ' : 'Done: ') +
+        r.beforeFiles + ' files → ' + r.afterFiles + ' files · ' + humanSize(r.beforeBytes) + ' → ' +
+        humanSize(r.afterBytes) + ' · saved ' + pct + '% (' + humanSize(r.savedBytes || 0) + ')' +
+        (r.removed ? ' · ' + r.removed + ' pruned' : ''));
+      if (!dryRun) {
+        toast('Assets optimized — saved ' + pct + '%', 'ok');
+        loadAssetStats();
+        return waitRevision(res && res.revision).then(function () {
+          if (store.state) render();
+        });
+      }
+    }).catch(function (err) {
+      setBusy(btn, false);
+      setText($('optimizeResult'), (err && err.message) || 'Optimization failed.');
+      if (err && err.auth) return;
+      fail(err);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Draft actions
+  // ---------------------------------------------------------------------
+  function runDraftAction(path, btn, okMsg, confirmOpts) {
+    if (!store || busy(btn)) return;
+    var run = function () {
+      if (busy(btn)) return;
+      setBusy(btn, true);
+      api('POST', path, {}).then(function (res) {
+        if (okMsg) toast(okMsg, 'ok');
+        return waitRevision(res && res.revision).then(function () {
+          if (store && store.state) render();
+        });
+      }).catch(fail).then(function () {
+        setBusy(btn, false);
+      });
+    };
+    if (confirmOpts) {
+      askConfirm(confirmOpts).then(function (ok) {
+        if (ok) run();
+      });
+    } else {
+      run();
+    }
+  }
+
+  function confirmFinishSwap(btn) {
+    askConfirm({
+      title: 'Finish Swap Phase',
+      message: 'Finish the swap phase now and advance the draft? You can still undo this afterwards.',
+      okText: 'Finish Swap'
+    }).then(function (ok) {
+      if (ok) runDraftAction('/api/draft/finish-swap', btn, 'Swap phase finished');
+    });
+  }
+
+  function skipSlot() {
+    if (!store || !store.state) return;
+    var view = store.stepView();
+    if (view.step && view.step.action === 'swap') {
+      confirmFinishSwap($('btnSkipSlot'));
+      return;
+    }
+    var label = stepLabel(view.step) || 'current slot';
+    var turnInfo = view.slotsInTurn > 1
+      ? ' Slot ' + ((view.slotInTurn || 0) + 1) + ' of ' + view.slotsInTurn + ' in this turn will be skipped; the turn timer keeps running for the remaining slots.'
+      : '';
+    askConfirm({
+      title: 'Skip Current Slot',
+      message: 'Skip ' + label + '? The active slot will be marked as skipped on the broadcast overlay.' + turnInfo +
+        ' You can undo this afterwards.',
+      okText: 'Skip Slot'
+    }).then(function (ok) {
+      if (ok) runDraftAction('/api/draft/skip-slot', $('btnSkipSlot'), 'Slot skipped');
+    });
+  }
+
+  function skipTurn() {
+    if (!store || !store.state) return;
+    var view = store.stepView();
+    if (view.step && view.step.action === 'swap') {
+      confirmFinishSwap($('btnSkipTurn'));
+      return;
+    }
+    var t = view.turn;
+    if (!t || t.action === 'swap') return;
+    var n = turnCountOf(t);
+    var remaining = Math.max(1, n - (view.slotInTurn || 0));
+    var label = seatLabel(view.step ? view.step.side : t.side, t.action);
+    askConfirm({
+      title: 'Skip Remaining Turn',
+      message: 'Skip all ' + remaining + ' remaining slot' + (remaining === 1 ? '' : 's') + ' of ' + label +
+        '? Every remaining slot in this turn is marked as skipped and the next turn starts with a fresh timer. You can undo this afterwards.',
+      okText: 'Skip Turn',
+      danger: true
+    }).then(function (ok) {
+      if (ok) runDraftAction('/api/draft/skip-turn', $('btnSkipTurn'), 'Turn skipped');
+    });
+  }
+
+  function resetDraft() {
+    runDraftAction('/api/draft/reset', $('btnReset'), 'Draft reset', {
+      title: 'Reset Draft',
+      message: 'Reset the draft? All picks, bans, history and overtime are cleared, and the draft returns to idle. Teams, ban/pick order and settings are kept.',
+      okText: 'Reset Draft',
+      danger: true
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Tournament Info
+  // ---------------------------------------------------------------------
+  function markTourDirty() {
+    if (dirty.tour) return;
+    dirty.tour = true;
+    refreshButtons();
+  }
+
+  function syncTournament(st) {
+    if (dirty.tour || !st) return;
+    var t = st.tournament || {};
+    setVal($('tourName'), t.name || '');
+    setVal($('tourStage'), t.stage || '');
+    setVal($('tourMatch'), t.match || '');
+    var bo = [1, 3, 5, 7].indexOf(Number(t.bestOf)) >= 0 ? String(t.bestOf) : '1';
+    if ($('tourBestOf').value !== bo) $('tourBestOf').value = bo;
+    setVal($('tourDate'), t.date || '');
+  }
+
+  function saveTournament() {
+    var btn = $('btnSaveTournament');
+    if (busy(btn)) return;
+    var name = $('tourName').value.trim();
+    var stage = $('tourStage').value.trim();
+    var match = $('tourMatch').value.trim();
+    var date = $('tourDate').value.trim();
+    var bestOf = parseInt($('tourBestOf').value, 10);
+    if ([1, 3, 5, 7].indexOf(bestOf) < 0) bestOf = 1;
+    if (!name) {
+      toast('Tournament name cannot be empty.', 'err');
+      return;
+    }
+    if (!stage) {
+      toast('Stage / round cannot be empty.', 'err');
+      return;
+    }
+    if (!match) {
+      toast('Match / game cannot be empty.', 'err');
+      return;
+    }
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      toast('Date must be a valid YYYY-MM-DD value or left empty.', 'err');
+      return;
+    }
+    setBusy(btn, true);
+    api('PATCH', '/api/tournament', { name: name, stage: stage, match: match, bestOf: bestOf, date: date }).then(function (resp) {
+      dirty.tour = false;
+      toast('Tournament info saved', 'ok');
+      return waitRevision(resp && resp.revision).then(function () {
+        if (store && store.state) render();
+      });
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function resetTournament() {
+    dirty.tour = false;
+    if (store && store.state) syncTournament(store.state);
+    refreshButtons();
+  }
+
+  // ---------------------------------------------------------------------
+  // Display Settings & OBS URLs
+  // ---------------------------------------------------------------------
+  function renderDisplayUrls() {
+    var origin = window.location.origin && window.location.origin !== 'null' ? window.location.origin : '';
+    setVal($('displayUrl'), origin + '/display');
+    setVal($('loadingUrl'), origin + '/loading');
+    $('btnOpenDisplay').href = '/display';
+    $('btnOpenLoading').href = '/loading';
+  }
+
+  function syncDisplay(st) {
+    renderDisplayUrls();
+    if (!st) return;
+    var s = st.settings || {};
+    var boxes = document.querySelectorAll('input[data-display-setting]');
+    for (var i = 0; i < boxes.length; i++) {
+      var key = boxes[i].getAttribute('data-display-setting');
+      if (!key || dispPending[key]) continue;
+      var val = onStreamDefault(key) ? s[key] !== false : !!s[key];
+      if (boxes[i].checked !== val) boxes[i].checked = val;
+      if (boxes[i].disabled) boxes[i].disabled = false;
+    }
+  }
+
+  // onStreamDefault: toggles that default to ON (someone turning them off is
+  // a change), versus opt-in toggles (pause indicator, chevrons to centre).
+  function onStreamDefault(key) {
+    return key === 'showTimer' || key === 'showTimerBar' || key === 'showActionLabel' ||
+      key === 'showTournamentBar' || key === 'showScores';
+  }
+
+  function onDisplayToggle(box) {
+    if (!box || !store) return;
+    var key = box.getAttribute('data-display-setting');
+    if (!key || dispPending[key] || !store.state) return;
+    var val = !!box.checked;
+    var s = store.state.settings || {};
+    if (onStreamDefault(key) && (s[key] !== false) === val) return;
+    if (!onStreamDefault(key) && !!s[key] === val) return;
+    dispPending[key] = val;
+    box.disabled = true;
+    var patch = {};
+    patch[key] = val;
+    api('PATCH', '/api/settings', patch).then(function (res) {
+      return waitRevision(res && res.revision, 4000).then(function () {
+        return res;
+      });
+    }).catch(function (err) {
+      if (err && !err.auth) fail(err);
+    }).then(function () {
+      delete dispPending[key];
+      box.disabled = false;
+      if (store && store.state) syncDisplay(store.state);
+      else if (store) box.checked = !val;
+    });
+  }
+
+  function legacyCopy(input) {
+    if (!input) return false;
+    try {
+      input.focus();
+      input.select();
+      if (input.setSelectionRange) input.setSelectionRange(0, input.value.length);
+      return !!document.execCommand('copy');
+    } catch (copyErr) {
+      return false;
+    }
+  }
+
+  function copyUrl(input) {
+    if (!input) return;
+    var text = input.value || '';
+    if (!text) return;
+    var legacy = function () {
+      var ok = legacyCopy(input);
+      toast(ok ? 'URL copied to clipboard' : 'Could not copy automatically — the URL is selected, press Ctrl+C.', ok ? 'ok' : 'warn');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast('URL copied to clipboard', 'ok');
+      }, legacy);
+    } else {
+      legacy();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Data & Backup
+  // ---------------------------------------------------------------------
+  function renderData(st) {
+    var d = st.draft || {};
+    var status = d.status || 'idle';
+    var counts = countSteps(st.sequence || []);
+    setText($('dataRevText'), 'rev ' + (st.revision != null ? st.revision : '—'));
+    setText($('dataSessionText'), statusBadgeText(status) + ' · ' + counts.turns + ' turns / ' + counts.steps + ' steps');
+    setText($('dataHeroCount'), String(((store && store.heroes) || []).length));
+    setText($('dataSpellCount'), String(((store && store.spells) || []).length));
+    // Asset stats are an admin-only request: refresh them at most every 15 s.
+    var now = Date.now();
+    if (renderData._lastAssetAt === undefined || now - renderData._lastAssetAt > 15000) {
+      renderData._lastAssetAt = now;
+      loadAssetStats();
+    }
+  }
+
+  function filenameFromDisposition(cd) {
+    if (!cd) return '';
+    var m = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(cd);
+    if (!m) return '';
+    var raw = m[1].replace(/"$/, '').trim();
+    if (!raw) return '';
+    try {
+      return decodeURIComponent(raw);
+    } catch (decodeErr) {
+      return raw;
+    }
+  }
+
+  function downloadBackup() {
+    var btn = $('btnBackup');
+    if (busy(btn)) return;
+    setBusy(btn, true);
+    fetch('/api/backup', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/zip, application/json' }
+    }).then(function (res) {
+      if (res.status === 401) {
+        var authErr = new Error('Your session has expired. Redirecting to login…');
+        authErr.auth = true;
+        window.location.href = '/login';
+        throw authErr;
+      }
+      if (!res.ok) {
+        return res.text().then(function (text) {
+          var msg = 'Backup failed (' + res.status + ')';
+          try {
+            var data = JSON.parse(text);
+            if (data && (data.error || data.code)) msg = data.error || data.code;
+          } catch (parseErr) {
+            /* use default message */
+          }
+          var er = new Error(msg);
+          er.status = res.status;
+          throw er;
+        });
+      }
+      var name = filenameFromDisposition(res.headers.get('Content-Disposition')) || 'mlbb-draft-backup.zip';
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () {
+          try {
+            URL.revokeObjectURL(url);
+          } catch (revokeErr) {
+            /* ignore */
+          }
+        }, 60000);
+        toast('Backup downloaded (' + Math.max(1, Math.round(blob.size / 1024)) + ' KB)', 'ok');
+      });
+    }).catch(function (err) {
+      if (err && !err.auth) fail(err);
+    }).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function resetLocalDirty() {
+    if (lockDlg) closeLockDialog(false);
+    dirty.timer = false;
+    dirty.seq = false;
+    dirty.tour = false;
+    dirty.team.blue = false;
+    dirty.team.red = false;
+    seqDraft = null;
+    swapSel.blue = null;
+    swapSel.red = null;
+    sortPendingValue = null;
+    dispPending = {};
+    logoFailed.blue = '';
+    logoFailed.red = '';
+    var boxes = document.querySelectorAll('input[data-display-setting]');
+    for (var b = 0; b < boxes.length; b++) boxes[b].disabled = false;
+    for (var s = 0; s < SIDES.length; s++) {
+      var rows = playerRows[SIDES[s]] || [];
+      for (var r = 0; r < rows.length; r++) {
+        rows[r].dirty = false;
+        rows[r].badImg = '';
+      }
+    }
+  }
+
+  function restoreBackup() {
+    var btn = $('btnRestore');
+    if (busy(btn)) return;
+    var input = $('restoreFile');
+    var f = input.files && input.files[0];
+    if (!f) {
+      toast('Choose a backup .zip file first.', 'warn');
+      return;
+    }
+    askConfirm({
+      title: 'Restore Backup',
+      message: 'Restore "' + f.name + '"? This replaces all current draft data, teams, catalog, settings and uploaded images. This cannot be undone.',
+      okText: 'Restore Backup',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      var fd = new FormData();
+      fd.append('file', f, f.name);
+      setBusy(btn, true);
+      api('POST', '/api/restore', fd).then(function (resp) {
+        resetLocalDirty();
+        toast('Backup restored', 'ok');
+        return waitRevision(resp && resp.revision, 5000).then(function () {
+          input.value = '';
+          if (store && store.state) render();
+          refreshButtons();
+        });
+      }).catch(fail).then(function () {
+        setBusy(btn, false);
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Hero / Spell previews for the editor modals
+  // ---------------------------------------------------------------------
+  function showHeroPreview() {
+    var img = $('heroPreviewImg');
+    var fb = $('heroPreviewFb');
+    var url = heroEditing && heroEditing.img ? heroEditing.img : '';
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    fb.textContent = ok ? '\u00a0' : 'NO IMAGE';
+    fb.hidden = ok;
+    img.hidden = !ok;
+    if (ok) img.src = url;
+    else img.removeAttribute('src');
+    updateHeroPreview();
+  }
+
+  function previewHeroFile(file) {
+    var img = $('heroPreviewImg');
+    var fb = $('heroPreviewFb');
+    revokeHeroPreview();
+    if (!file) {
+      showHeroPreview();
+      return;
+    }
+    var url = '';
+    try {
+      url = URL.createObjectURL(file);
+    } catch (objErr) {
+      url = '';
+    }
+    if (!url) {
+      showHeroPreview();
+      return;
+    }
+    heroObjectUrl = url;
+    fb.hidden = true;
+    img.hidden = false;
+    img.src = url;
+    updateHeroPreview();
+  }
+
+  function spellFallbackLetter() {
+    var typed = $('spellName').value.trim();
+    if (typed) return singleLetter(typed, '?');
+    if (spellEditing) return singleLetter(spellEditing.name || spellEditing.id, '?');
+    return '?';
+  }
+
+  function showSpellPreview() {
+    var img = $('spellPreviewImg');
+    var fb = $('spellPreviewFb');
+    var url = spellEditing && spellEditing.img ? spellEditing.img : '';
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    fb.textContent = spellFallbackLetter();
+    fb.hidden = ok;
+    img.hidden = !ok;
+    if (ok) img.src = url;
+    else img.removeAttribute('src');
+  }
+
+  function previewSpellFile(file) {
+    var img = $('spellPreviewImg');
+    var fb = $('spellPreviewFb');
+    revokeSpellPreview();
+    if (!file) {
+      showSpellPreview();
+      return;
+    }
+    var url = '';
+    try {
+      url = URL.createObjectURL(file);
+    } catch (objErr) {
+      url = '';
+    }
+    if (!url) {
+      showSpellPreview();
+      return;
+    }
+    spellObjectUrl = url;
+    fb.hidden = true;
+    img.hidden = false;
+    img.src = url;
+  }
+
+  // ---------------------------------------------------------------------
+  // Logout
+  // ---------------------------------------------------------------------
+  function logout() {
+    var btn = $('btnLogout');
+    if (busy(btn)) return;
+    setBusy(btn, true);
+    api('POST', '/api/logout', {}).then(function () {
+      if (store) store.stop();
+      window.location.href = '/login';
+    }).catch(function (err) {
+      setBusy(btn, false);
+      fail(err);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Global render
+  // ---------------------------------------------------------------------
+  function render() {
+    if (!store || !store.state) return;
+    var st = store.state;
+    syncLockDialog(st);
+    renderHeader(st);
+    renderDraft(st);
+    syncTimerForm(st);
+    renderOrder(st);
+    renderTeam('blue', st);
+    renderTeam('red', st);
+    renderHeroPool(st);
+    renderSpells(st);
+    syncTournament(st);
+    syncDisplay(st);
+    renderData(st);
+    refreshButtons();
+  }
+
+  // ---------------------------------------------------------------------
+  // Event wiring
+  // ---------------------------------------------------------------------
+  function on(id, evt, fn) {
+    var node = $(id);
+    if (node) node.addEventListener(evt, fn);
+  }
+
+  function logoErrorHandler(side) {
+    return function () {
+      var img = $(side + 'LogoImg');
+      var team = (store && store.state && store.state[side]) || {};
+      var url = team.logo || '';
+      if (url && img.getAttribute('src') === url) {
+        logoFailed[side] = url;
+        if (store && store.state) renderTeamLogo(side, team);
+      }
+    };
+  }
+
+  function wireUi() {
+    window.addEventListener('hashchange', function () {
+      activateSection(sectionFromHash(), false);
+    });
+
+    on('btnLogout', 'click', logout);
+
+    // --- Draft control ---
+    on('btnStart', 'click', function () {
+      runDraftAction('/api/draft/start', $('btnStart'), 'Draft started');
+    });
+    on('btnPause', 'click', function () {
+      runDraftAction('/api/draft/pause', $('btnPause'), 'Draft paused');
+    });
+    on('btnResume', 'click', function () {
+      runDraftAction('/api/draft/resume', $('btnResume'), 'Draft resumed');
+    });
+    on('btnSkipSlot', 'click', skipSlot);
+    on('btnSkipTurn', 'click', skipTurn);
+    on('btnUndo', 'click', function () {
+      runDraftAction('/api/draft/undo', $('btnUndo'), 'Last action undone');
+    });
+    on('btnReset', 'click', resetDraft);
+    on('btnFinishSwap', 'click', function () {
+      runDraftAction('/api/draft/finish-swap', $('btnFinishSwap'), 'Swap phase finished');
+    });
+
+    on('quickSearch', 'input', function () {
+      quickFilter.search = this.value;
+      if (store && store.state) renderQuick(store.state);
+    });
+
+    // --- Lock confirm dialog ---
+    on('lockCancelBtn', 'click', function () {
+      closeLockDialog(true);
+    });
+    on('lockConfirmBtn', 'click', confirmLock);
+    on('lockModal', 'click', function (ev) {
+      if (ev.target === $('lockModal')) closeLockDialog(true);
+    });
+    on('lockPlayer', 'change', function () {
+      if (!lockDlg) return;
+      lockDlg.playerIndex = clampInt(this.value, 0, 4, 0);
+      lockDlg.spellId = defaultSpellFor(store.state, lockDlg.side, lockDlg.playerIndex);
+      lockDlg.serverMsg = '';
+      paintLockDialog();
+    });
+    on('lockHeroSearch', 'input', function () {
+      if (!lockDlg) return;
+      lockDlg.heroQuery = this.value;
+      var q = String(this.value || '').trim().toLowerCase();
+      var heroes = store.heroes || [];
+      var exactId = 0;
+      if (q) {
+        for (var h = 0; h < heroes.length; h++) {
+          if (String(heroes[h].name || '').toLowerCase() === q) {
+            exactId = Number(heroes[h].id);
+            break;
+          }
+        }
+      }
+      lockDlg.heroId = exactId;
+      lockDlg.heroOpen = true;
+      lockDlg.highlight = -1;
+      lockDlg.serverMsg = '';
+      var items = lockFilteredHeroes(lockDlg.heroQuery);
+      for (var k = 0; k < items.length; k++) {
+        if (!items[k].used) {
+          lockDlg.highlight = k;
+          break;
+        }
+      }
+      paintLockDialog();
+    });
+    on('lockHeroSearch', 'focus', function () {
+      if (!lockDlg || lockDlg.heroOpen) return;
+      lockDlg.heroOpen = true;
+      paintLockHeroList();
+    });
+    on('lockHeroSearch', 'keydown', function (ev) {
+      if (!lockDlg) return;
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      ev.preventDefault();
+      if (!lockDlg.heroOpen) {
+        lockDlg.heroOpen = true;
+        paintLockHeroList();
+      }
+      var items = lockFilteredHeroes(lockDlg.heroQuery);
+      if (!items.length) return;
+      var cur = lockDlg.highlight >= 0 ? lockDlg.highlight : (ev.key === 'ArrowDown' ? -1 : items.length);
+      var step = ev.key === 'ArrowDown' ? 1 : -1;
+      for (var tries = 0; tries < items.length; tries++) {
+        cur += step;
+        if (cur < 0) cur = items.length - 1;
+        if (cur >= items.length) cur = 0;
+        if (!items[cur].used) {
+          lockDlg.highlight = cur;
+          break;
+        }
+      }
+      paintLockHeroList();
+    });
+
+    // --- Timer & rules ---
+    var timerInputs = ['setBanTimer', 'setPickTimer', 'setSwapTimer', 'setPrepTimer', 'setOvertimeTimer'];
+    for (var t = 0; t < timerInputs.length; t++) on(timerInputs[t], 'input', markTimerDirty);
+    on('setOnTimeout', 'change', markTimerDirty);
+    var timerChecks = ['setAutoAdvance', 'setSoundAlerts', 'setWarnAt10', 'setCritAt5'];
+    for (var c = 0; c < timerChecks.length; c++) on(timerChecks[c], 'change', markTimerDirty);
+    on('btnSaveSettings', 'click', saveSettings);
+    on('btnResetSettings', 'click', function () {
+      dirty.timer = false;
+      if (store && store.state) syncTimerForm(store.state);
+      refreshButtons();
+    });
+
+    // --- Ban/pick order ---
+    on('presetRanked', 'click', function () {
+      applyPreset('ranked', this);
+    });
+    on('presetTournament', 'click', function () {
+      applyPreset('tournament', this);
+    });
+    on('presetLegacy', 'click', function () {
+      applyPreset('legacy20', this);
+    });
+    var addBtns = $('seqAddBar').querySelectorAll('button');
+    for (var a = 0; a < addBtns.length; a++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          addSeqStep(btn.getAttribute('data-add'));
+        });
+      })(addBtns[a]);
+    }
+    on('btnSaveOrder', 'click', saveOrder);
+    on('btnResetOrder', 'click', function () {
+      dirty.seq = false;
+      loadSeqFromState();
+      if (store && store.state) renderOrder(store.state);
+      refreshButtons();
+    });
+
+    // --- Teams & players ---
+    for (var s = 0; s < SIDES.length; s++) {
+      (function (side) {
+        var title = sideTitle(side);
+        var markDirty = function () {
+          markTeamDirty(side);
+        };
+        on(side + 'Name', 'input', markDirty);
+        on(side + 'Code', 'input', markDirty);
+        on(side + 'Score', 'input', markDirty);
+        on(side + 'LogoUpload', 'click', function () {
+          $(side + 'LogoFile').click();
+        });
+        on(side + 'LogoFile', 'change', function () {
+          uploadLogo(side);
+        });
+        on(side + 'LogoRemove', 'click', function () {
+          removeLogo(side);
+        });
+        on(side + 'LogoImg', 'error', logoErrorHandler(side));
+        on('btnSaveTeam' + title, 'click', function () {
+          saveTeam(side);
+        });
+        on('btnResetTeam' + title, 'click', function () {
+          resetTeam(side);
+        });
+      })(SIDES[s]);
+    }
+
+    // --- Hero pool ---
+    on('btnAddHero', 'click', function () {
+      openHeroModal(null);
+    });
+    on('poolSearch', 'input', function () {
+      poolFilter.search = this.value;
+      if (store && store.state) renderHeroPool(store.state);
+    });
+    on('quickSort', 'change', onSortChange);
+    on('poolSort', 'change', onSortChange);
+
+    on('heroModalClose', 'click', closeHeroModal);
+    on('heroCancelBtn', 'click', closeHeroModal);
+    on('heroSaveBtn', 'click', saveHero);
+    on('heroCropX', 'input', updateHeroPreview);
+    on('heroCropY', 'input', updateHeroPreview);
+    on('heroFile', 'change', function () {
+      var f = this.files && this.files[0];
+      previewHeroFile(f || null);
+    });
+    on('heroPreviewImg', 'error', function () {
+      $('heroPreviewImg').hidden = true;
+      $('heroPreviewFb').hidden = false;
+    });
+    on('heroModal', 'click', function (ev) {
+      if (ev.target === $('heroModal')) closeHeroModal();
+    });
+
+    // --- Spell pool ---
+    on('btnAddSpell', 'click', function () {
+      openSpellModal(null);
+    });
+    on('spellModalClose', 'click', closeSpellModal);
+    on('spellCancelBtn', 'click', closeSpellModal);
+    on('spellSaveBtn', 'click', saveSpell);
+    on('spellFile', 'change', function () {
+      var f = this.files && this.files[0];
+      previewSpellFile(f || null);
+    });
+    on('spellName', 'input', function () {
+      if ($('spellPreviewImg').hidden) $('spellPreviewFb').textContent = spellFallbackLetter();
+    });
+    on('spellPreviewImg', 'error', function () {
+      $('spellPreviewImg').hidden = true;
+      var fb = $('spellPreviewFb');
+      fb.textContent = spellFallbackLetter();
+      fb.hidden = false;
+    });
+    on('spellModal', 'click', function (ev) {
+      if (ev.target === $('spellModal')) closeSpellModal();
+    });
+
+    // --- Tournament info ---
+    var tourInputs = ['tourName', 'tourStage', 'tourMatch', 'tourDate'];
+    for (var ti = 0; ti < tourInputs.length; ti++) on(tourInputs[ti], 'input', markTourDirty);
+    on('tourBestOf', 'change', markTourDirty);
+    on('btnSaveTournament', 'click', saveTournament);
+    on('btnResetTournament', 'click', resetTournament);
+
+    // --- Display settings & URLs ---
+    var boxes = document.querySelectorAll('input[data-display-setting]');
+    for (var d = 0; d < boxes.length; d++) {
+      (function (box) {
+        box.addEventListener('change', function () {
+          onDisplayToggle(box);
+        });
+      })(boxes[d]);
+    }
+    on('btnCopyDisplay', 'click', function () {
+      copyUrl($('displayUrl'));
+    });
+    on('btnCopyLoading', 'click', function () {
+      copyUrl($('loadingUrl'));
+    });
+
+    // --- Data & backup ---
+    on('btnBackup', 'click', downloadBackup);
+    on('btnRestore', 'click', restoreBackup);
+
+    // --- Swap sides / next game ---
+    on('btnSwapSides', 'click', swapSides);
+    on('btnSwapSidesBlue', 'click', swapSides);
+    on('btnSwapSidesRed', 'click', swapSides);
+    on('btnNextGame', 'click', nextGame);
+    on('nextWinner', 'click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('[data-winner]') : null;
+      if (btn) setWinnerSeg(btn.getAttribute('data-winner'));
+    });
+
+    // --- Sync heroes ---
+    on('btnSyncHeroes', 'click', openSyncModal);
+    on('btnSyncClose', 'click', closeSyncModal);
+    on('syncModal', 'click', function (ev) {
+      if (ev.target === $('syncModal')) closeSyncModal();
+    });
+    on('btnHeroCheck', 'click', checkHeroes);
+    on('btnHeroImport', 'click', importSelected);
+    on('syncOverwrite', 'change', function () {
+      // Re-evaluate the current tab with the overwrite preference.
+      if (syncState.diff) renderSyncDiff(syncState.diff, syncState.source);
+    });
+    var syncTabBtns = $('syncTabs').querySelectorAll('.sync-tab');
+    for (var stb = 0; stb < syncTabBtns.length; stb++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          syncState.tab = btn.getAttribute('data-tab');
+          syncState.selected = {};
+          renderSyncDiff(syncState.diff, syncState.source);
+        });
+      })(syncTabBtns[stb]);
+    }
+    on('heroesBadge', 'click', openSyncModal);
+
+    // --- Image assets ---
+    on('btnOptimize', 'click', function () {
+      optimizeAssets(false);
+    });
+    on('btnOptimizeDry', 'click', function () {
+      optimizeAssets(true);
+    });
+
+    // --- Confirm dialog ---
+    on('confirmOkBtn', 'click', function () {
+      closeConfirm(true);
+    });
+    on('confirmCancelBtn', 'click', function () {
+      closeConfirm(false);
+    });
+    on('confirmClose', 'click', function () {
+      closeConfirm(false);
+    });
+    on('confirmModal', 'click', function (ev) {
+      if (ev.target === $('confirmModal')) closeConfirm(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      // The lock dialog handles Escape, Tab (focus trap) and Enter itself.
+      if (lockDlg && handleLockDialogKey(ev)) return;
+      if (ev.key !== 'Escape') return;
+      if (!$('confirmModal').hidden) {
+        closeConfirm(false);
+        return;
+      }
+      if (!$('heroModal').hidden) {
+        closeHeroModal();
+        return;
+      }
+      if (!$('spellModal').hidden) closeSpellModal();
+      if (!$('syncModal').hidden) closeSyncModal();
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Boot
+  // ---------------------------------------------------------------------
+  function init() {
+    store = new DraftKit.Store();
+
+    buildChips($('quickRoleChips'), quickFilter, function () {
+      if (store && store.state) renderQuick(store.state);
+    });
+    buildChips($('poolRoleChips'), poolFilter, function () {
+      if (store && store.state) renderHeroPool(store.state);
+    });
+    buildPlayerRows('blue');
+    buildPlayerRows('red');
+
+    wireUi();
+
+    store.on('update', function () {
+      render();
+    });
+    store.on('toast', onServerToast);
+    store.on('connection', onConnection);
+    store.on('heroesAvailable', function () {
+      refreshHeroesBadge();
+      if (!$('syncModal').hidden && syncState.diff && store.heroBadge && store.heroBadge().diff) {
+        renderSyncDiff(store.heroBadge().diff, $('syncSource').value);
+      }
+    });
+
+    activateSection(sectionFromHash(), false);
+    renderDisplayUrls();
+    refreshButtons();
+    // Web fonts can land after the first paint and change every text width;
+    // re-render once they are ready so labels and tiles are never laid out
+    // against a fallback font.
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        if (store && store.state) render();
+      });
+    }
+    store.start();
+    setInterval(updateClock, 100);
+    // fitText may first run against fallback metrics (or before the CSS
+    // fonts.ready promise resolves). Explicitly load each face the UI uses,
+    // then re-render so shrunk labels/ellipses use the real glyph widths.
+    if (document.fonts && document.fonts.load) {
+      Promise.all([
+        document.fonts.load('500 16px "Chakra Petch"'),
+        document.fonts.load('600 16px "Chakra Petch"'),
+        document.fonts.load('700 16px "Chakra Petch"'),
+        document.fonts.load('700 16px "Orbitron"'),
+        document.fonts.load('900 16px "Orbitron"')
+      ]).then(function () {
+        if (store && store.state) render();
+      }, function () { /* keep fallback-fit labels */ });
+    }
+    document.body.setAttribute('data-ready', '1');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

@@ -1,0 +1,35 @@
+services:
+  mlbb-draft:
+    build: .
+    image: mlbb-draft:latest
+    container_name: mlbb-draft
+    ports:
+      # Host port is configurable with PORT in .env; the container always
+      # listens on 3000 internally.
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      DATA_DIR: /app/data
+      # Set ADMIN_TOKEN in .env (or the shell) whenever the admin panel is
+      # reachable by anyone other than you. Empty means the admin API is open.
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-5}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      # Keep raw uploads in assets/originals (default off).
+      KEEP_ORIGINALS: "${KEEP_ORIGINALS:-false}"
+      # Import new heroes automatically after the daily check (default off).
+      AUTO_IMPORT_HEROES: "${AUTO_IMPORT_HEROES:-false}"
+      # Official hero feed credentials, copied from the browser dev-tools
+      # Network tab on https://www.mobilelegends.com/hero (they rotate).
+      MLBB_API_APP_ID: "${MLBB_API_APP_ID:-}"
+      MLBB_API_SOURCE_IDS: "${MLBB_API_SOURCE_IDS:-}"
+      MLBB_API_AUTHORIZATION: "${MLBB_API_AUTHORIZATION:-}"
+    volumes:
+      # Named volume keeps state, catalogs and uploaded/migrated images across
+      # rebuilds. Replace with a bind mount such as ./data:/app/data to manage
+      # the files directly on the host.
+      - mlbb-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  mlbb-data:

@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MLBB Draft — Loading Screen</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/chakra-petch-latin-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/orbitron-latin-900.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 500;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-500.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 600;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-600.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-700.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 500;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-500.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 600;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-600.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-700.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Orbitron';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/orbitron-latin-700.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Orbitron';
+      font-style: normal;
+      font-weight: 900;
+      font-display: block;
+      src: url('/fonts/orbitron-latin-900.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    :root {
+      --font-display: 'Chakra Petch', 'Oxanium', 'Rajdhani', 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+      /* Chakra Petch for numerals (Orbitron's 0 reads as a box). */
+      --font-num: 'Chakra Petch', 'Oxanium', 'Rajdhani', 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+      --gold: #C9A84C;
+      --gold-light: #F0D080;
+      --blue: #5AABFF;
+      --red: #FF5A5A;
+      --text: #E8E0D0;
+      /* Minimum on-air type scale (1920x1080 stage). */
+      --fs-team: 64px;
+      --fs-vs: 90px;
+      --fs-player: 30px;
+      --fs-hero: 26px;
+      --fs-spell: 56px;
+      --card-w: 180px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html,
+    body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: var(--text);
+      font-family: var(--font-display);
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      overflow: hidden;
+    }
+
+    #stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: top left;
+      overflow: hidden;
+      background: #07070b;
+      background-image:
+        radial-gradient(ellipse 62% 52% at 14% 24%, rgba(26, 111, 212, .22), transparent 68%),
+        radial-gradient(ellipse 62% 52% at 86% 24%, rgba(212, 26, 26, .2), transparent 68%),
+        radial-gradient(ellipse 50% 40% at 50% 108%, rgba(201, 168, 76, .09), transparent 70%),
+        linear-gradient(180deg, #0c0d15 0%, #07070b 60%, #050508 100%);
+    }
+
+    .bg-hex {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: .045;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100'%3E%3Cpolygon points='28,2 54,17 54,47 28,62 2,47 2,17' fill='none' stroke='%23C9A84C' stroke-width='1'/%3E%3C/svg%3E");
+      background-size: 56px 100px;
+    }
+
+    /* ---------- Header ---------- */
+    .load-head {
+      position: relative;
+      z-index: 5;
+      height: 196px;
+      padding: 18px 40px 0;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .team-block {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      min-width: 0;
+    }
+
+    .team-block.red {
+      flex-direction: row-reverse;
+      text-align: right;
+    }
+
+    .team-logo-wrap {
+      width: 150px;
+      height: 150px;
+      flex-shrink: 0;
+      border-radius: 20px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, .05);
+      border: 1px solid rgba(255, 255, 255, .12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .team-block.blue .team-logo-wrap {
+      border-color: rgba(90, 171, 255, .4);
+      box-shadow: 0 0 28px rgba(26, 111, 212, .22);
+    }
+
+    .team-block.red .team-logo-wrap {
+      border-color: rgba(255, 90, 90, .4);
+      box-shadow: 0 0 28px rgba(212, 26, 26, .22);
+    }
+
+    .team-logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #0c0c12;
+      display: block;
+    }
+
+    .logo-fallback {
+      font-family: var(--font-num);
+      font-size: 38px;
+      font-weight: 900;
+      letter-spacing: .04em;
+    }
+
+    .team-block.blue .logo-fallback {
+      color: var(--blue);
+    }
+
+    .team-block.red .logo-fallback {
+      color: var(--red);
+    }
+
+    .team-titles {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .team-name {
+      font-size: var(--fs-team);
+      font-weight: 700;
+      letter-spacing: .03em;
+      line-height: 1.05;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+      text-shadow: 0 4px 20px rgba(0, 0, 0, .6);
+    }
+
+    .team-block.blue .team-name {
+      color: #8cc4ff;
+    }
+
+    .team-block.red .team-name {
+      color: #ff9090;
+    }
+
+    .team-sub {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+    }
+
+    .team-block.red .team-sub {
+      flex-direction: row-reverse;
+    }
+
+    .side-tag {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 4px;
+    }
+
+    .blue .side-tag {
+      color: var(--blue);
+      background: rgba(90, 171, 255, .12);
+    }
+
+    .red .side-tag {
+      color: var(--red);
+      background: rgba(255, 90, 90, .12);
+    }
+
+    .score-pill {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: rgba(232, 224, 208, .62);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .score-pill b {
+      font-family: var(--font-num);
+      font-size: 22px;
+      color: var(--text);
+      font-weight: 900;
+      letter-spacing: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .center-head {
+      text-align: center;
+      min-width: 360px;
+      max-width: 660px;
+    }
+
+    .vs {
+      font-family: var(--font-num);
+      font-size: var(--fs-vs);
+      font-weight: 900;
+      font-style: italic;
+      letter-spacing: .06em;
+      line-height: 1;
+      color: var(--gold);
+      text-shadow: 0 0 26px rgba(201, 168, 76, .45);
+    }
+
+    .tour-name {
+      margin-top: 6px;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      color: rgba(201, 168, 76, .9);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tour-match {
+      margin-top: 2px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: .08em;
+      color: rgba(255, 255, 255, .5);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ---------- Team cards ---------- */
+    .load-main {
+      position: relative;
+      z-index: 5;
+      height: 828px;
+      padding: 8px 12px 0;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 20px;
+    }
+
+    .load-main.swapping .cards.blue {
+      animation: loadSwapBlue .5s cubic-bezier(.4, 0, .2, 1);
+    }
+
+    .load-main.swapping .cards.red {
+      animation: loadSwapRed .5s cubic-bezier(.4, 0, .2, 1);
+    }
+
+    @keyframes loadSwapBlue {
+      0% { transform: translateX(0); opacity: 1; }
+      45% { transform: translateX(90px); opacity: .35; }
+      55% { transform: translateX(-90px); opacity: .35; }
+      100% { transform: translateX(0); opacity: 1; }
+    }
+
+    @keyframes loadSwapRed {
+      0% { transform: translateX(0); opacity: 1; }
+      45% { transform: translateX(-90px); opacity: .35; }
+      55% { transform: translateX(90px); opacity: .35; }
+      100% { transform: translateX(0); opacity: 1; }
+    }
+
+    .cards {
+      display: flex;
+      gap: 8px;
+      height: 812px;
+      flex-shrink: 0;
+    }
+
+    .card {
+      position: relative;
+      width: var(--card-w);
+      height: 100%;
+      flex-shrink: 0;
+      border-radius: 7px;
+      overflow: hidden;
+      background: #0d0d13;
+      border: 1px solid rgba(255, 255, 255, .1);
+      box-shadow: 0 14px 38px rgba(0, 0, 0, .45);
+    }
+
+    .cards.blue .card {
+      border-color: rgba(90, 171, 255, .34);
+    }
+
+    .cards.red .card {
+      border-color: rgba(255, 90, 90, .34);
+    }
+
+    .card.reveal {
+      animation: cardReveal .42s cubic-bezier(.2, .8, .25, 1);
+    }
+
+    @keyframes cardReveal {
+      from {
+        opacity: .2;
+        transform: translateY(10px) scale(.985);
+      }
+
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    /* Hero splash fills the card and fades out behind the player portrait. */
+    .hero-layer {
+      position: absolute;
+      inset: 0;
+    }
+
+    .hero-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
+    }
+
+    .hero-shade {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(to bottom, rgba(0, 0, 0, .42) 0%, transparent 24%, transparent 45%, rgba(0, 0, 0, .55) 100%),
+        linear-gradient(to top, rgba(0, 0, 0, .5) 0%, transparent 55%);
+      pointer-events: none;
+    }
+
+    .hero-empty {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding-bottom: 190px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .01));
+    }
+
+    .cards.blue .hero-empty {
+      background: linear-gradient(180deg, rgba(90, 171, 255, .08), rgba(10, 18, 32, .25));
+    }
+
+    .cards.red .hero-empty {
+      background: linear-gradient(180deg, rgba(255, 90, 90, .08), rgba(32, 10, 10, .25));
+    }
+
+    .slot-num {
+      font-size: 74px;
+      font-weight: 900;
+      line-height: 1;
+      color: rgba(255, 255, 255, .07);
+    }
+
+    .slot-label {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .16em;
+      color: rgba(255, 255, 255, .34);
+      text-transform: uppercase;
+    }
+
+    .hero-tag {
+      position: absolute;
+      top: 12px;
+      left: 10px;
+      right: 76px;
+      z-index: 3;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, .92);
+      background: rgba(0, 0, 0, .5);
+      padding: 4px 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: calc(100% - 86px);
+    }
+
+    .spell-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 4;
+      width: var(--fs-spell);
+      height: var(--fs-spell);
+      border-radius: 50%;
+      overflow: hidden;
+      background: #101015;
+      border: 3px solid var(--gold);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, .6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .spell-badge img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .spell-badge span {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .02em;
+      color: var(--gold-light);
+    }
+
+    /* Player portrait + name sit over the bottom of the hero splash. */
+    .player-layer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 62%;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 8px 16px;
+    }
+
+    .cards.blue .player-layer {
+      background: linear-gradient(to top, rgba(9, 20, 38, .98) 0%, rgba(9, 20, 38, .72) 44%, rgba(9, 20, 38, 0) 100%);
+    }
+
+    .cards.red .player-layer {
+      background: linear-gradient(to top, rgba(38, 9, 9, .98) 0%, rgba(38, 9, 9, .72) 44%, rgba(38, 9, 9, 0) 100%);
+    }
+
+    .player-photo {
+      width: 100%;
+      height: 306px;
+      object-fit: cover;
+      object-position: center 12%;
+      display: block;
+      margin-bottom: 6px;
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
+    }
+
+    .player-photo-empty {
+      width: 100%;
+      height: 306px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 6px;
+    }
+
+    .player-initials {
+      width: 104px;
+      height: 104px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, .055);
+      border: 1px solid rgba(255, 255, 255, .12);
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      color: rgba(255, 255, 255, .38);
+    }
+
+    .card-hero-name {
+      width: 100%;
+      text-align: center;
+      margin-bottom: 2px;
+      font-size: var(--fs-hero);
+      font-weight: 600;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: var(--gold-light);
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+    }
+
+    .player-name {
+      width: 100%;
+      text-align: center;
+      font-size: var(--fs-player);
+      font-weight: 700;
+      letter-spacing: .03em;
+      text-transform: uppercase;
+      color: var(--text);
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
+    }
+
+    .player-role {
+      margin-top: 4px;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, .5);
+    }
+
+    .cards.blue .player-role {
+      color: rgba(90, 171, 255, .72);
+    }
+
+    .cards.red .player-role {
+      color: rgba(255, 90, 90, .72);
+    }
+
+    /* ---------- Footer ---------- */
+  </style>
+</head>
+
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <div class="bg-hex" id="hexBg"></div>
+
+      <header class="load-head">
+        <div class="team-block blue">
+          <div class="team-logo-wrap" id="blueLogoWrap">
+            <img id="blueLogo" alt="" hidden>
+            <div class="logo-fallback" id="blueLogoFb">BLU</div>
+          </div>
+          <div class="team-titles">
+            <div class="team-name" id="blueName">BLUE TEAM</div>
+            <div class="team-sub">
+              <span class="side-tag">BLUE SIDE</span>
+              <span class="score-pill" id="blueScoreWrap">SCORE <b id="blueScore">0</b></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="center-head">
+          <div class="vs">VS</div>
+          <div class="tour-name" id="tourName">MLBB CHAMPIONSHIP SERIES</div>
+          <div class="tour-match" id="tourMatch">LIVE DRAFT</div>
+        </div>
+
+        <div class="team-block red">
+          <div class="team-logo-wrap" id="redLogoWrap">
+            <img id="redLogo" alt="" hidden>
+            <div class="logo-fallback" id="redLogoFb">RED</div>
+          </div>
+          <div class="team-titles">
+            <div class="team-name" id="redName">RED TEAM</div>
+            <div class="team-sub">
+              <span class="side-tag">RED SIDE</span>
+              <span class="score-pill" id="redScoreWrap">SCORE <b id="redScore">0</b></span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="load-main">
+        <div class="cards blue" id="blueCards"></div>
+        <div class="cards red" id="redCards"></div>
+      </main>
+
+
+    </div>
+  </div>
+
+  <script src="/static/store.js"></script>
+<script>
+(function () {
+'use strict';
+var store = new DraftKit.Store();
+function $(id) { return document.getElementById(id); }
+var stage = $('stage');
+var els = {
+hexBg: $('hexBg'),
+blueName: $('blueName'), redName: $('redName'),
+blueLogo: $('blueLogo'), redLogo: $('redLogo'),
+blueLogoWrap: $('blueLogoWrap'), redLogoWrap: $('redLogoWrap'),
+blueLogoFb: $('blueLogoFb'), redLogoFb: $('redLogoFb'),
+blueScoreWrap: $('blueScoreWrap'), redScoreWrap: $('redScoreWrap'),
+blueScore: $('blueScore'), redScore: $('redScore'),
+blueCards: $('blueCards'), redCards: $('redCards'),
+tourName: $('tourName'), tourMatch: $('tourMatch')
+};
+function fitStage() {
+var w = window.innerWidth || 1920;
+var h = window.innerHeight || 1080;
+var s = Math.min(w / 1920, h / 1080);
+stage.style.transform = 'translate(' + ((w - 1920 * s) / 2) + 'px,' + ((h - 1080 * s) / 2) + 'px) scale(' + s + ')';
+}
+window.addEventListener('resize', fitStage);
+fitStage();
+function el(tag, cls, text) {
+var n = document.createElement(tag);
+if (cls) n.className = cls;
+if (text !== undefined && text !== null) n.textContent = String(text);
+return n;
+}
+function heroImg(hero) {
+var img = el('img', 'hero-img');
+img.alt = hero && hero.name ? hero.name : '';
+img.decoding = 'async';
+img.style.objectPosition = DraftKit.cropPosition(hero);
+img.addEventListener('error', function () { img.style.display = 'none'; });
+img.src = store.heroPortrait(hero);
+return img;
+}
+function initials(name) {
+var parts = String(name || '').trim().split(/\s+/);
+var out = '';
+for (var i = 0; i < parts.length && out.length < 2; i++) {
+if (parts[i]) out += parts[i].charAt(0).toUpperCase();
+}
+return out || '?';
+}
+function fitText(node, minPx) {
+if (!node) return;
+var max = parseFloat(node.getAttribute('data-fit-max'));
+if (!isFinite(max) || max <= 0) {
+max = parseFloat(window.getComputedStyle(node).fontSize) || 24;
+node.setAttribute('data-fit-max', String(max));
+}
+var floor = minPx > 0 ? minPx : 16;
+if (floor > max) floor = max;
+node.style.whiteSpace = 'nowrap';
+node.style.overflow = 'hidden';
+node.style.textOverflow = 'clip';
+var size = max;
+node.style.fontSize = size + 'px';
+if (node.clientWidth > 0) {
+while (size > floor && node.scrollWidth > node.clientWidth) {
+size = Math.max(floor, size - 1);
+node.style.fontSize = size + 'px';
+}
+if (node.scrollWidth > node.clientWidth) node.style.textOverflow = 'ellipsis';
+}
+}
+function sidePickCount(st, side) {
+var seq = (st && st.sequence) || [];
+var n = 0;
+for (var i = 0; i < seq.length; i++) {
+var s = seq[i] || {};
+if (s.side === side && s.action === 'pick') n += Math.max(1, Number(s.count) || 1);
+}
+return n;
+}
+function totalSteps(st) {
+var seq = (st && st.sequence) || [];
+var n = 0;
+for (var i = 0; i < seq.length; i++) n += Math.max(1, Number(seq[i] && seq[i].count) || 1);
+return n;
+}
+function findLock(list, slotNum) {
+list = list || [];
+for (var i = 0; i < list.length; i++) {
+if (list[i] && Number(list[i].slot) === Number(slotNum)) return list[i];
+}
+return null;
+}
+function spellCode(id, spell) {
+var name = spell && spell.name ? spell.name : String(id || '');
+var letters = name.replace(/[^A-Za-z0-9]/g, '');
+return (letters || 'SP').substring(0, 3).toUpperCase();
+}
+function updateHeaderTeam(side, st) {
+var team = st[side] || {};
+var settings = st.settings || {};
+var nameEl = els[side + 'Name'];
+var logo = els[side + 'Logo'];
+var fb = els[side + 'LogoFb'];
+var wrap = els[side + 'LogoWrap'];
+nameEl.textContent = team.name || (side === 'blue' ? 'BLUE TEAM' : 'RED TEAM');
+fitText(nameEl, 30);
+var showLogos = settings.showTeamLogos !== false;
+wrap.hidden = !showLogos;
+if (showLogos) {
+fb.textContent = String(team.code || team.name || side).replace(/\s+/g, '').substring(0, 3).toUpperCase();
+if (DraftKit.isSafeUrl(team.logo) && logo._failedSrc !== team.logo) {
+if (logo.getAttribute('src') !== team.logo) logo.src = team.logo;
+logo.hidden = false;
+fb.hidden = true;
+logo.onerror = function () {
+logo._failedSrc = team.logo;
+logo.hidden = true;
+fb.hidden = false;
+};
+} else {
+logo.hidden = true;
+fb.hidden = false;
+}
+}
+els[side + 'Score'].textContent = String(team.score || 0);
+els[side + 'ScoreWrap'].hidden = settings.showScores === false;
+}
+function updateHeaderCenter(st) {
+var tour = st.tournament || {};
+els.tourName.textContent = tour.name || 'MLBB CHAMPIONSHIP SERIES';
+var parts = [];
+if (tour.stage) parts.push(tour.stage);
+if (tour.match) parts.push(tour.match);
+els.tourMatch.textContent = parts.length ? parts.join(' · ') : 'LIVE DRAFT';
+fitText(els.tourName, 12);
+fitText(els.tourMatch, 11);
+}
+var firstRender = true;
+var slotValues = {}; // key -> 'h<id>' | 'skip' | ''
+var cardSignatures = {};
+function slotValue(slot) {
+if (!slot) return '';
+if (slot.heroId) return 'h' + slot.heroId;
+if (slot.skipped) return 'skip';
+return '';
+}
+function buildCard(side, slotNum, slot, player, settings, fresh) {
+var card = el('div', 'card');
+if (fresh) card.classList.add('reveal');
+var hero = store.heroForSlot(slot);
+var skipped = !!(slot && slot.skipped);
+var showNames = settings.showPlayerNames !== false;
+var playerName = player ? (player.name || ('PLAYER ' + (slot.playerIndex + 1))) : '';
+var heroLayer = el('div', 'hero-layer');
+if (hero) {
+if (DraftKit.isSafeUrl(store.heroPortrait(hero))) {
+heroLayer.appendChild(heroImg(hero));
+} else {
+var emptyHero = el('div', 'hero-empty');
+emptyHero.appendChild(el('div', 'slot-num', slotNum));
+emptyHero.appendChild(el('div', 'slot-label', hero.name || 'HERO'));
+heroLayer.appendChild(emptyHero);
+}
+} else {
+var empty = el('div', 'hero-empty');
+empty.appendChild(el('div', 'slot-num', slotNum));
+empty.appendChild(el('div', 'slot-label', skipped ? 'SKIPPED' : 'AWAITING PICK'));
+heroLayer.appendChild(empty);
+}
+heroLayer.appendChild(el('div', 'hero-shade'));
+if (hero) {
+heroLayer.appendChild(el('div', 'hero-tag', hero.name || 'HERO'));
+}
+var spellId = (slot && !slot.skipped && slot.spellId) ? String(slot.spellId) : '';
+var spell = spellId ? store.spell(spellId) : null;
+if (spellId) {
+var badge = el('div', 'spell-badge');
+if (spell && DraftKit.isSafeUrl(spell.img)) {
+var simg = el('img');
+simg.alt = spell.name || spellId;
+simg.decoding = 'async';
+simg.addEventListener('error', function () { simg.style.display = 'none'; });
+simg.src = spell.img;
+badge.appendChild(simg);
+} else {
+badge.appendChild(el('span', '', spellCode(spellId, spell)));
+}
+badge.title = spell && spell.name ? spell.name : spellId;
+heroLayer.appendChild(badge);
+}
+card.appendChild(heroLayer);
+var layer = el('div', 'player-layer');
+if (player && DraftKit.isSafeUrl(player.img)) {
+var pimg = el('img', 'player-photo');
+pimg.alt = playerName;
+pimg.decoding = 'async';
+pimg.addEventListener('error', function () {
+pimg.style.display = 'none';
+var ph = pimg.nextSibling;
+if (ph) ph.hidden = false;
+});
+pimg.src = player.img;
+layer.appendChild(pimg);
+var hiddenPh = el('div', 'player-photo-empty');
+hiddenPh.hidden = true;
+hiddenPh.appendChild(el('div', 'player-initials', initials(player.name)));
+layer.appendChild(hiddenPh);
+} else {
+var ph = el('div', 'player-photo-empty');
+ph.appendChild(el('div', 'player-initials', initials(player ? player.name : '')));
+layer.appendChild(ph);
+}
+if (hero) layer.appendChild(el('div', 'card-hero-name', hero.name || 'HERO'));
+if (showNames && player) {
+layer.appendChild(el('div', 'player-name', playerName));
+if (player.role) layer.appendChild(el('div', 'player-role', player.role));
+}
+card.appendChild(layer);
+return card;
+}
+function renderCards(side, st) {
+var wrap = els[side + 'Cards'];
+var team = st[side] || {};
+var players = team.players || [];
+var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
+var settings = st.settings || {};
+var showNames = settings.showPlayerNames !== false;
+var count = sidePickCount(st, side);
+for (var i = 0; i < count; i++) {
+var slotNum = i + 1;
+var slot = findLock(picks, slotNum);
+var player = (slot && !slot.skipped && slot.playerIndex >= 0 && slot.playerIndex < players.length)
+? (players[slot.playerIndex] || {}) : null;
+var hero = store.heroForSlot(slot);
+var skipped = !!(slot && slot.skipped);
+var spellId = (slot && !slot.skipped && slot.spellId) ? String(slot.spellId) : '';
+var spell = spellId ? store.spell(spellId) : null;
+var key = side + '-' + slotNum;
+var val = slotValue(slot);
+var prev = slotValues[key] || '';
+var fresh = !firstRender && !!val && val !== prev;
+slotValues[key] = val;
+var sig = [
+hero ? [hero.id, hero.name, hero.portrait || '', hero.avatar || '', hero.img, hero.cropX, hero.cropY, hero.role, hero.role2 || ''].join(',') : '',
+skipped ? 'skip' : '',
+showNames ? 'n1' : 'n0',
+player ? [player.name || '', player.img || '', player.role || ''].join(',') : '',
+spellId,
+spell ? (spell.img || spell.name || '') : ''
+].join('|');
+if (cardSignatures[key] === sig && wrap.children[i]) continue;
+cardSignatures[key] = sig;
+var node = buildCard(side, slotNum, slot, player, settings, fresh);
+if (wrap.children[i]) wrap.replaceChild(node, wrap.children[i]);
+else wrap.appendChild(node);
+fitText(node.querySelector('.card-hero-name'), 18);
+fitText(node.querySelector('.player-name'), 18);
+}
+while (wrap.children.length > count) {
+var staleKey = side + '-' + wrap.children.length;
+delete cardSignatures[staleKey];
+wrap.removeChild(wrap.lastChild);
+}
+}
+function renderAll() {
+var st = store.state;
+if (!st) return;
+updateHeaderTeam('blue', st);
+updateHeaderTeam('red', st);
+updateHeaderCenter(st);
+els.hexBg.hidden = (st.settings || {}).showHexBg === false;
+renderCards('blue', st);
+renderCards('red', st);
+playSwap();
+firstRender = false;
+}
+/* Side swap: cards slide across with a cross fade (never blank). */
+var shownSwapGen = -1;
+function playSwap() {
+var main = document.querySelector('.load-main');
+if (!main) return;
+var gen = store.swapGen || 0;
+if (shownSwapGen < 0) { shownSwapGen = gen; return; }
+if (gen === shownSwapGen) return;
+shownSwapGen = gen;
+main.classList.remove('swapping');
+void main.offsetWidth;
+main.classList.add('swapping');
+window.setTimeout(function () { main.classList.remove('swapping'); }, 520);
+}
+store.on('update', renderAll);
+function refitAfterFonts() {
+if (!document.fonts || !document.fonts.load) return;
+Promise.all([
+document.fonts.load('500 32px "Chakra Petch"'),
+document.fonts.load('600 32px "Chakra Petch"'),
+document.fonts.load('700 32px "Chakra Petch"'),
+document.fonts.load('700 32px "Orbitron"'),
+document.fonts.load('900 32px "Orbitron"')
+]).then(function () {
+if (!store.state) return;
+renderAll();
+var heroes = document.querySelectorAll('#blueCards .card-hero-name, #redCards .card-hero-name');
+for (var i = 0; i < heroes.length; i++) fitText(heroes[i], 18);
+var names = document.querySelectorAll('#blueCards .player-name, #redCards .player-name');
+for (var j = 0; j < names.length; j++) fitText(names[j], 18);
+}, function () { /* keep fallback-fit labels */ });
+}
+refitAfterFonts();
+store.start();
+})();
+</script>
+</body>
+
+</html>

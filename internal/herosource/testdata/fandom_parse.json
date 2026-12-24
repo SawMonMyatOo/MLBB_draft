@@ -1,0 +1,6 @@
+{
+  "parse": {
+    "title": "List of heroes",
+    "wikitext": "{| class=\"wikitable\"\n|-\n! Hero !! Portrait\n|-\n| [[Miya]] || [[File:Miya.png|100px]]\n|-\n| [[Balmond]] || [[File:Balmond.png|100px]]\n|-\n|-\n| class=\"role\" | Assassin\n|-\n| [[Saber]] || [[Image:Saber.png]]\n|-\n| [[Chip]] ||\n|-\n| [[Miya]] || [[File:Miya.png|100px]]\n|-\n| [[Category:Draft]] ||\n|}"
+  }
+}

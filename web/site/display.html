@@ -1,0 +1,2056 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MLBB Draft — Broadcast Display</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/chakra-petch-latin-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/orbitron-latin-900.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 500;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-500.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 600;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-600.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/chakra-petch-latin-700.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 500;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-500.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 600;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-600.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Chakra Petch';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/chakra-petch-thai-700.woff2') format('woff2');
+      unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC;
+    }
+
+    @font-face {
+      font-family: 'Orbitron';
+      font-style: normal;
+      font-weight: 700;
+      font-display: block;
+      src: url('/fonts/orbitron-latin-700.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    @font-face {
+      font-family: 'Orbitron';
+      font-style: normal;
+      font-weight: 900;
+      font-display: block;
+      src: url('/fonts/orbitron-latin-900.woff2') format('woff2');
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    :root {
+      --font-display: 'Chakra Petch', 'Oxanium', 'Rajdhani', 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+      /* Orbitron draws 0 as a slashed rhombus, which reads as an empty box at
+         broadcast sizes. Numerals therefore use Chakra Petch (clean digits)
+         and keep only the tabular/lining features. */
+      --font-num: 'Chakra Petch', 'Oxanium', 'Rajdhani', 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+      --gold: #D7B45A;
+      --gold-light: #FFE29A;
+      --blue: #6BB9FF;
+      --red: #FF7474;
+      --text: #F2ECDF;
+      --timer-warn: #FFB45A;
+      --timer-crit: #FF5C5C;
+      --bg: #0D1019;
+      /* Minimum on-air type scale (1920x1080 stage). */
+      --fs-timer: 104px;
+      --fs-phase: 26px;
+      --fs-action: 30px;
+      --fs-turn: 30px;
+      --fs-team: 38px;
+      --fs-team-side: 18px;
+      --fs-score: 72px;
+      --fs-vs: 120px;
+      --fs-player: 36px;
+      --fs-hero: 24px;
+      --fs-role: 18px;
+      --fs-empty-num: 64px;
+      --fs-tour: 26px;
+      --fs-tour-match: 20px;
+      --fs-toast: 30px;
+      --fs-order: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html,
+    body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      color: var(--text);
+      font-family: var(--font-display);
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      overflow: hidden;
+    }
+
+    #stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: top left;
+      overflow: hidden;
+      background: var(--bg);
+      background-image: radial-gradient(ellipse at 50% -10%, #262A3C 0%, #171A26 55%, #0B0D15 100%);
+    }
+
+    .bg-glow {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 58% 55% at 6% 58%, rgba(34, 122, 235, .24), transparent 70%),
+        radial-gradient(ellipse 58% 55% at 94% 58%, rgba(235, 42, 42, .21), transparent 70%),
+        radial-gradient(ellipse 42% 28% at 50% 0%, rgba(215, 180, 90, .13), transparent 70%);
+    }
+
+    .bg-hex {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: .07;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100'%3E%3Cpolygon points='28,2 54,17 54,47 28,62 2,47 2,17' fill='none' stroke='%23C9A84C' stroke-width='1'/%3E%3C/svg%3E");
+      background-size: 56px 100px;
+    }
+
+    /* ---------- Top bar: brand, timer, connection ---------- */
+    .top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      /* Header band; the board starts right below it (moved up a little so
+         the pick/ban rows breathe on a 1080p canvas). */
+      height: 196px;
+      z-index: 20;
+    }
+
+    .brand {
+      position: absolute;
+      left: 36px;
+      top: 34px;
+    }
+
+    .brand-mark {
+      font-family: var(--font-num);
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: .22em;
+      color: var(--gold);
+      text-transform: uppercase;
+    }
+
+    .brand-sub {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .18em;
+      color: rgba(242, 236, 223, .6);
+      text-transform: uppercase;
+      max-width: 360px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .timer-cluster {
+      position: absolute;
+      left: 50%;
+      top: 4px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      width: max-content;
+    }
+
+    .top.hide-timer .timer-cluster {
+      display: none;
+    }
+
+    .timer-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      min-height: 116px;
+    }
+
+    .timer {
+      font-family: var(--font-num);
+      font-size: var(--fs-timer);
+      font-weight: 700;
+      line-height: .95;
+      letter-spacing: .02em;
+      font-variant-numeric: tabular-nums lining-nums;
+      font-feature-settings: "tnum" 1, "lnum" 1;
+      color: var(--text);
+      min-width: 230px;
+      transition: color .25s;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, .65);
+    }
+
+    /* Five chevron arrowheads, drawn as inline SVG polylines (thick stroke,
+       miter joins). The pointing direction is one custom property per side. */
+    .chevrons {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 64px;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity .2s ease, visibility .2s;
+      --chev-dir: -1;
+      --chev-color: var(--blue);
+      --chev-glow: rgba(90, 171, 255, .55);
+      --chev-cycle: 1.2s;
+    }
+
+    .chevrons.red {
+      --chev-dir: 1;
+      --chev-color: var(--red);
+      --chev-glow: rgba(255, 90, 90, .55);
+    }
+
+    /* Mirror mode (operator preference): each cluster points toward the
+       centre instead of its own team. */
+    .chevrons.mirror.blue {
+      --chev-dir: 1;
+    }
+
+    .chevrons.mirror.red {
+      --chev-dir: -1;
+    }
+
+    .chevrons.show {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .chevrons.paused .chevron {
+      animation: none;
+      opacity: .7;
+      transform: none;
+      filter: brightness(.75);
+    }
+
+    .chevrons.warn {
+      --chev-color: var(--timer-warn);
+      --chev-glow: rgba(255, 180, 90, .6);
+      --chev-cycle: .8s;
+    }
+
+    .chevrons.crit {
+      --chev-color: var(--timer-crit);
+      --chev-glow: rgba(255, 92, 92, .7);
+      --chev-cycle: .5s;
+    }
+
+    .chevron {
+      display: block;
+      width: 24px;
+      height: 64px;
+      flex-shrink: 0;
+      background: var(--chev-color);
+      filter: drop-shadow(0 0 6px var(--chev-glow));
+      clip-path: polygon(0 0, 55% 50%, 0 100%, 40% 100%, 95% 50%, 40% 0);
+      transform: scaleX(var(--chev-dir));
+    }
+
+    .chevrons .chevron:nth-child(1) {
+      animation-delay: 0s;
+    }
+
+    .chevrons .chevron:nth-child(2) {
+      animation-delay: .12s;
+    }
+
+    .chevrons .chevron:nth-child(3) {
+      animation-delay: .24s;
+    }
+
+    .chevrons .chevron:nth-child(4) {
+      animation-delay: .36s;
+    }
+
+    .chevrons .chevron:nth-child(5) {
+      animation-delay: .48s;
+    }
+
+    .chevrons.show .chevron {
+      animation: chevronWave var(--chev-cycle) linear infinite;
+    }
+
+    /* Only transform and opacity animate, so OBS stays smooth. */
+    @keyframes chevronWave {
+      0% {
+        opacity: .15;
+        transform: scaleX(var(--chev-dir)) translateX(0);
+      }
+
+      50% {
+        opacity: 1;
+        transform: scaleX(var(--chev-dir)) translateX(calc(-14px * var(--chev-dir)));
+      }
+
+      100% {
+        opacity: .15;
+        transform: scaleX(var(--chev-dir)) translateX(calc(-28px * var(--chev-dir)));
+      }
+    }
+
+    .timer-bar {
+      width: 260px;
+      height: 8px;
+      margin: 2px auto 0;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, .14);
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+      transition: opacity .2s;
+    }
+
+    .top.hide-timer-bar .timer-bar {
+      opacity: 0;
+    }
+
+    .timer-bar-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, var(--gold), var(--gold-light));
+      transition: background .25s;
+    }
+
+    .timer-bar-fill.warn {
+      background: var(--timer-warn);
+    }
+
+    .timer-bar-fill.crit {
+      background: var(--timer-crit);
+    }
+
+    .timer.warn {
+      color: var(--timer-warn);
+    }
+
+    .timer.crit {
+      color: var(--timer-crit);
+      animation: timerFlash .5s infinite;
+    }
+
+    /* Paused: the digits and bar simply freeze; no text appears. */
+    .timer.frozen {
+      opacity: .8;
+    }
+
+    @keyframes timerFlash {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: .45;
+      }
+    }
+
+    .ot-badge {
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: .06em;
+      color: #14100a;
+      background: linear-gradient(180deg, var(--gold-light), var(--gold));
+      padding: 5px 10px;
+      border-radius: 6px;
+      box-shadow: 0 0 18px rgba(201, 168, 76, .45);
+      animation: otPulse .9s ease-in-out infinite alternate;
+    }
+
+    @keyframes otPulse {
+      from {
+        transform: scale(.96);
+      }
+
+      to {
+        transform: scale(1.05);
+      }
+    }
+
+    /* Action label under the timer: "BAN", or "PICK 1 OF 2" for multi-slot
+       turns, in the acting team's colour. */
+    .action-label {
+      margin-top: 2px;
+      font-size: var(--fs-action);
+      font-weight: 800;
+      letter-spacing: .22em;
+      line-height: 1.1;
+      text-transform: uppercase;
+      white-space: nowrap;
+      color: var(--gold);
+    }
+
+    .action-label.blue {
+      color: var(--blue);
+      text-shadow: 0 0 18px rgba(90, 171, 255, .45);
+    }
+
+    .action-label.red {
+      color: var(--red);
+      text-shadow: 0 0 18px rgba(255, 90, 90, .45);
+    }
+
+    .action-label.both {
+      color: var(--gold-light);
+    }
+
+    /* The only status text allowed on air: PrepTimer countdown. */
+    .prep-label {
+      margin-top: 2px;
+      font-size: var(--fs-phase);
+      font-weight: 700;
+      letter-spacing: .2em;
+      color: var(--gold);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    /* Optional (Display Settings, default off) subtle pause mark. */
+    .pause-mark {
+      margin-top: 4px;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: .3em;
+      color: rgba(242, 236, 223, .55);
+      text-transform: uppercase;
+    }
+
+    /* ---------- Main board ---------- */
+    .board {
+      position: absolute;
+      top: 192px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 10;
+      display: grid;
+      grid-template-columns: 460px 150px 1fr 150px 460px;
+    }
+
+    .team-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+      transition: box-shadow .3s;
+    }
+
+    .team-col.blue {
+      background: linear-gradient(90deg, rgba(18, 43, 75, .92) 0%, rgba(18, 43, 75, .38) 100%);
+      border-right: 1px solid rgba(107, 185, 255, .24);
+    }
+
+    .team-col.red {
+      background: linear-gradient(270deg, rgba(72, 18, 22, .92) 0%, rgba(72, 18, 22, .38) 100%);
+      border-left: 1px solid rgba(255, 116, 116, .24);
+    }
+
+    .team-head {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 20px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, .08);
+      min-height: 92px;
+      /* The header may reach inward over the empty centre-top band so a
+         20-character team name still fits at the 38px minimum. */
+      width: 680px;
+      max-width: none;
+    }
+
+    .team-col.red .team-head {
+      flex-direction: row-reverse;
+      text-align: right;
+      margin-left: -220px;
+    }
+
+    .team-logo-wrap {
+      width: 80px;
+      height: 80px;
+      border-radius: 14px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, .08);
+      border: 1px solid rgba(255, 255, 255, .14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .team-logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #161a24;
+      display: block;
+    }
+
+    .logo-fallback {
+      font-family: var(--font-num);
+      font-size: 22px;
+      font-weight: 900;
+      letter-spacing: .06em;
+    }
+
+    .blue .logo-fallback {
+      color: var(--blue);
+    }
+
+    .red .logo-fallback {
+      color: var(--red);
+    }
+
+    .team-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .team-name {
+      font-size: var(--fs-team);
+      font-weight: 700;
+      letter-spacing: .04em;
+      line-height: 1.12;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .blue .team-name {
+      color: #82c0ff;
+    }
+
+    .red .team-name {
+      color: #ff8585;
+    }
+
+    .team-side {
+      margin-top: 4px;
+      font-size: var(--fs-team-side);
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      opacity: .9;
+    }
+
+    .blue .team-side {
+      color: var(--blue);
+    }
+
+    .red .team-side {
+      color: var(--red);
+    }
+
+    /* ---------- Pick slots ---------- */
+    .pick-slots {
+      flex: 1;
+      min-height: 0;
+      padding: 12px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .pick-slot {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: stretch;
+      position: relative;
+      border-radius: 9px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, .06);
+      border: 1px solid rgba(255, 255, 255, .1);
+      transition: border-color .25s, box-shadow .25s, background .25s;
+    }
+
+    .blue .pick-slot {
+      flex-direction: row-reverse;
+    }
+
+    .red .pick-slot {
+      flex-direction: row;
+    }
+
+    .pick-slot.filled {
+      background: rgba(255, 255, 255, .1);
+      border-color: rgba(255, 255, 255, .16);
+    }
+
+    .pick-slot.skipped {
+      background: rgba(255, 255, 255, .04);
+      border-style: dashed;
+    }
+
+    .pick-slot.active-slot {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 1px rgba(201, 168, 76, .35), 0 0 22px rgba(201, 168, 76, .22);
+    }
+
+    /* Empty pick slots: an even, quiet placeholder so the five rows stay
+       aligned without shouting for attention. */
+    .pick-slot.empty {
+      background: rgba(255, 255, 255, .025);
+      border: 1px dashed rgba(255, 255, 255, .13);
+    }
+
+    .pick-slot.empty .pick-empty-num {
+      font-size: 44px;
+      color: rgba(255, 255, 255, .13);
+    }
+
+    .pick-slot.empty .pick-img {
+      width: 92px;
+      background: rgba(0, 0, 0, .1);
+    }
+
+    .pick-slot.empty .pick-info {
+      opacity: .55;
+    }
+
+    .pick-slot.empty.active-slot {
+      background: rgba(201, 168, 76, .08);
+      border-style: solid;
+      border-color: rgba(201, 168, 76, .55);
+    }
+
+    .pick-slot.next-slot {
+      border-color: var(--gold-light);
+      animation: pickPulse .7s ease-in-out infinite alternate;
+    }
+
+    @keyframes pickPulse {
+      from {
+        box-shadow: 0 0 0 1px rgba(201, 168, 76, .3), 0 0 18px rgba(201, 168, 76, .18);
+      }
+
+      to {
+        box-shadow: 0 0 0 4px rgba(201, 168, 76, .45), 0 0 36px rgba(201, 168, 76, .55);
+      }
+    }
+
+    .pick-spell {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      z-index: 4;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #101015;
+      border: 3px solid var(--gold);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, .7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pick-img .pick-spell img {
+      position: static;
+      inset: auto;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .pick-spell span {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--gold-light);
+    }
+
+    .pick-slot.reveal {
+      animation: slotReveal .42s cubic-bezier(.2, .8, .25, 1);
+    }
+
+    @keyframes slotReveal {
+      from {
+        opacity: .2;
+        transform: translateY(8px) scale(.985);
+      }
+
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    .pick-img {
+      width: 124px;
+      flex-shrink: 0;
+      position: relative;
+      overflow: hidden;
+      background: rgba(0, 0, 0, .18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pick-img img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .pick-empty-num {
+      font-family: var(--font-num);
+      font-size: var(--fs-empty-num);
+      font-weight: 900;
+      line-height: 1;
+      color: rgba(255, 255, 255, .16);
+    }
+
+    .pick-skip-mark {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      color: rgba(255, 170, 68, .75);
+      text-transform: uppercase;
+    }
+
+    .pick-hero-fallback {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      color: rgba(255, 255, 255, .68);
+      text-align: center;
+      padding: 6px;
+      text-transform: uppercase;
+    }
+
+    .pick-info {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      padding: 4px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      overflow: hidden;
+    }
+
+    .pick-player,
+    .pick-hero-name {
+      flex: 0 1 auto;
+      min-height: 0;
+      line-height: 1.05;
+      max-height: 1.15em;
+    }
+
+    .blue .pick-info {
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    .red .pick-info {
+      align-items: flex-end;
+      text-align: right;
+    }
+
+    .pick-player {
+      font-size: var(--fs-player);
+      font-weight: 700;
+      letter-spacing: .02em;
+      line-height: 1.1;
+      color: var(--text);
+      text-transform: uppercase;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pick-player.dim {
+      color: rgba(242, 236, 223, .5);
+      font-weight: 700;
+    }
+
+    .pick-hero-name {
+      font-size: var(--fs-hero);
+      font-weight: 600;
+      letter-spacing: .04em;
+      line-height: 1.15;
+      color: rgba(255, 255, 255, .72);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .pick-skipped-label {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      color: rgba(255, 170, 68, .8);
+      text-transform: uppercase;
+    }
+
+    /* Multiple role tags share one row with tighter padding so the info
+       block always fits the slot height. */
+    .pick-roles {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 5px;
+      margin-top: 2px;
+      max-width: 100%;
+      overflow: hidden;
+    }
+
+    .pick-roles .role-tag {
+      flex: 0 0 auto;
+      max-width: 48%;
+      padding: 1px 8px;
+      font-size: 15px;
+      letter-spacing: .04em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .blue .pick-roles {
+      justify-content: flex-start;
+    }
+
+    .red .pick-roles {
+      justify-content: flex-end;
+    }
+
+    /* Acting side: gold-to-team top border glow so it reads on a small
+       stream. */
+    .team-col.acting.blue {
+      box-shadow: inset 0 6px 0 -1px transparent, inset 0 4px 26px -12px rgba(215, 180, 90, .9),
+        inset 0 1px 0 rgba(255, 226, 154, .9);
+    }
+
+    .team-col.acting.red {
+      box-shadow: inset 0 6px 0 -1px transparent, inset 0 4px 26px -12px rgba(215, 180, 90, .9),
+        inset 0 1px 0 rgba(255, 226, 154, .9);
+    }
+
+    .team-col.acting.blue .team-head {
+      border-top: 3px solid var(--gold);
+    }
+
+    .team-col.acting.red .team-head {
+      border-top: 3px solid var(--gold);
+    }
+
+    /* Side swap: the two columns slide across and cross-fade in ~500 ms.
+       Content is never emptied first, so nothing flashes blank. */
+    .board.swapping .team-col.blue {
+      animation: swapBlue .5s cubic-bezier(.4, 0, .2, 1);
+    }
+
+    .board.swapping .team-col.red {
+      animation: swapRed .5s cubic-bezier(.4, 0, .2, 1);
+    }
+
+    @keyframes swapBlue {
+      0% {
+        transform: translateX(0);
+        opacity: 1;
+      }
+
+      45% {
+        transform: translateX(120px);
+        opacity: .35;
+      }
+
+      55% {
+        transform: translateX(-120px);
+        opacity: .35;
+      }
+
+      100% {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    @keyframes swapRed {
+      0% {
+        transform: translateX(0);
+        opacity: 1;
+      }
+
+      45% {
+        transform: translateX(-120px);
+        opacity: .35;
+      }
+
+      55% {
+        transform: translateX(120px);
+        opacity: .35;
+      }
+
+      100% {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    .role-tag {
+      font-size: var(--fs-role);
+      font-weight: 700;
+      letter-spacing: .06em;
+      padding: 4px 14px;
+      border-radius: 5px;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, .12);
+      color: rgba(255, 255, 255, .82);
+      line-height: 1.15;
+    }
+
+    .role-fighter {
+      background: rgba(255, 136, 68, .18);
+      color: #FF8844;
+    }
+
+    .role-mage {
+      background: rgba(153, 102, 255, .2);
+      color: #B18CFF;
+    }
+
+    .role-marksman {
+      background: rgba(68, 255, 136, .16);
+      color: #5CF0A0;
+    }
+
+    .role-assassin {
+      background: rgba(255, 68, 170, .18);
+      color: #FF6ABE;
+    }
+
+    .role-tank {
+      background: rgba(68, 136, 255, .2);
+      color: #78A8FF;
+    }
+
+    .role-support {
+      background: rgba(255, 238, 68, .16);
+      color: #F2E06A;
+    }
+
+    .pick-avatar {
+      width: 84px;
+      flex-shrink: 0;
+      position: relative;
+      overflow: hidden;
+      background: rgba(255, 255, 255, .05);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .blue .pick-avatar {
+      border-left: 1px solid rgba(255, 255, 255, .07);
+    }
+
+    .red .pick-avatar {
+      border-right: 1px solid rgba(255, 255, 255, .07);
+    }
+
+    .pick-avatar img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      display: block;
+    }
+
+    .avatar-fallback {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      color: rgba(255, 255, 255, .4);
+    }
+
+    /* ---------- Ban columns ---------- */
+    .bans-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      padding: 4px 12px 0;
+      min-width: 0;
+    }
+
+    .ban-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .18em;
+      color: rgba(255, 255, 255, .58);
+      text-transform: uppercase;
+      height: 22px;
+      line-height: 22px;
+      white-space: nowrap;
+    }
+
+    .ban-slot {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      min-width: 110px;
+      min-height: 110px;
+      flex-shrink: 0;
+      position: relative;
+      overflow: hidden;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, .06);
+      border: 1px solid rgba(255, 255, 255, .14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color .25s, box-shadow .25s;
+    }
+
+    .ban-slot.filled {
+      border-color: rgba(255, 116, 116, .4);
+    }
+
+    .ban-slot.skipped {
+      border-style: dashed;
+    }
+
+    .ban-slot.active-slot {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 1px rgba(201, 168, 76, .35), 0 0 20px rgba(201, 168, 76, .22);
+    }
+
+    .ban-slot.next-slot {
+      border-color: var(--gold-light);
+      animation: banPulse .7s ease-in-out infinite alternate;
+    }
+
+    @keyframes banPulse {
+      from {
+        box-shadow: 0 0 0 1px rgba(201, 168, 76, .3), 0 0 14px rgba(201, 168, 76, .2);
+      }
+
+      to {
+        box-shadow: 0 0 0 4px rgba(201, 168, 76, .45), 0 0 34px rgba(201, 168, 76, .55);
+      }
+    }
+
+    .ban-slot.reveal {
+      animation: banReveal .42s cubic-bezier(.2, .8, .25, 1);
+    }
+
+    .ban-slot.active-slot.reveal {
+      animation: banReveal .42s cubic-bezier(.2, .8, .25, 1), banPulse .7s .45s infinite alternate;
+    }
+
+    @keyframes banReveal {
+      from {
+        opacity: .2;
+        transform: scale(.9);
+      }
+
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    .ban-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: grayscale(.25) brightness(.95);
+      display: block;
+    }
+
+    .ban-veil {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(120, 10, 10, .12), rgba(150, 20, 20, .42));
+    }
+
+    .ban-x {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 68px;
+      font-weight: 900;
+      line-height: 1;
+      color: #FF4444;
+      text-shadow: 0 0 16px rgba(255, 0, 0, .65);
+    }
+
+    .ban-skip {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      color: rgba(255, 170, 68, .78);
+      text-transform: uppercase;
+    }
+
+    .ban-fallback {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 8px;
+      z-index: 2;
+      padding: 0 6px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      color: rgba(255, 255, 255, .9);
+      text-align: center;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, .85);
+    }
+
+    /* ---------- Center panel ---------- */
+    .center {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 18px 72px;
+      min-width: 0;
+      text-align: center;
+    }
+
+    .score-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 26px;
+      margin-bottom: 4px;
+    }
+
+    .score-num {
+      font-family: var(--font-num);
+      /* Orbitron's optical grade renders cleanly at display sizes; the
+         tabular/lining features keep multi-digit scores aligned. */
+      font-size: var(--fs-score);
+      font-weight: 700;
+      line-height: 1;
+      min-width: 1.2em;
+      text-align: center;
+      font-variant-numeric: tabular-nums lining-nums;
+      font-feature-settings: "tnum" 1, "lnum" 1;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .score-num.blue {
+      color: var(--blue);
+    }
+
+    .score-num.red {
+      color: var(--red);
+    }
+
+    .score-sep {
+      font-size: 34px;
+      color: rgba(255, 255, 255, .34);
+      font-weight: 300;
+    }
+
+    .vs {
+      font-family: var(--font-num);
+      font-size: var(--fs-vs);
+      font-weight: 900;
+      font-style: italic;
+      letter-spacing: .08em;
+      line-height: 1;
+      color: rgba(215, 180, 90, .38);
+      margin-bottom: 8px;
+    }
+
+    .order {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 14px;
+      width: 290px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(10, 13, 22, .35);
+      border: 1px solid rgba(255, 255, 255, .1);
+    }
+
+    .order-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: var(--fs-order);
+      font-weight: 700;
+      letter-spacing: .06em;
+      line-height: 1.25;
+      color: rgba(255, 255, 255, .58);
+      text-transform: uppercase;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .order-item.current {
+      color: var(--gold-light);
+      font-weight: 700;
+    }
+
+    .order-item.done {
+      color: rgba(255, 255, 255, .42);
+    }
+
+    .order-item.done .order-dot {
+      opacity: .45;
+    }
+
+    .order-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, .45);
+    }
+
+    .order-dot.blue {
+      background: var(--blue);
+    }
+
+    .order-dot.red {
+      background: var(--red);
+    }
+
+    .order-dot.both {
+      background: var(--gold);
+    }
+
+    .tournament {
+      position: absolute;
+      left: -160px;
+      right: -160px;
+      bottom: 14px;
+      text-align: center;
+      padding: 0 12px;
+    }
+
+    .tour-name {
+      font-size: var(--fs-tour);
+      font-weight: 700;
+      letter-spacing: .08em;
+      line-height: 1.15;
+      color: rgba(215, 180, 90, .92);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tour-match {
+      margin-top: 2px;
+      font-size: var(--fs-tour-match);
+      font-weight: 600;
+      letter-spacing: .06em;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, .62);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+  </style>
+</head>
+
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <div class="bg-glow"></div>
+      <div class="bg-hex" id="hexBg"></div>
+
+      <!-- Broadcast-safe header only: timer digits + bar, action label,
+           acting-side chevrons and the optional subtle pause mark. Every
+           operator element (status, connection, turn/step counters) lives in
+           the admin panel and has no markup here at all. -->
+      <header class="top" id="top">
+        <div class="brand">
+          <div class="brand-mark">MLBB DRAFT</div>
+          <div class="brand-sub" id="brandSub">LIVE DRAFT</div>
+        </div>
+        <div class="timer-cluster" id="timerCluster">
+          <div class="timer-row">
+            <div class="chevrons blue" id="chevBlue" aria-hidden="true">
+              <span class="chevron"></span><span class="chevron"></span><span class="chevron"></span><span class="chevron"></span><span class="chevron"></span>
+            </div>
+            <div class="timer" id="timerVal">--</div>
+            <div class="ot-badge" id="otBadge" hidden>+OT</div>
+            <div class="chevrons red" id="chevRed" aria-hidden="true">
+              <span class="chevron"></span><span class="chevron"></span><span class="chevron"></span><span class="chevron"></span><span class="chevron"></span>
+            </div>
+          </div>
+          <div class="timer-bar" id="timerBar" aria-hidden="true"><div class="timer-bar-fill" id="timerBarFill"></div></div>
+          <div class="action-label" id="actionLabel" hidden></div>
+          <div class="prep-label" id="prepLabel" hidden>DRAFT STARTS IN</div>
+          <div class="pause-mark" id="pauseMark" hidden>PAUSED</div>
+        </div>
+      </header>
+
+      <main class="board">
+        <section class="team-col blue">
+          <div class="team-head">
+            <div class="team-logo-wrap" id="blueLogoWrap">
+              <img id="blueLogo" alt="" hidden>
+              <div class="logo-fallback" id="blueLogoFb">BLU</div>
+            </div>
+            <div class="team-meta">
+              <div class="team-name" id="blueName">BLUE TEAM</div>
+              <div class="team-side">BLUE SIDE</div>
+            </div>
+          </div>
+          <div class="pick-slots" id="bluePicks"></div>
+        </section>
+
+        <div class="bans-col" id="blueBans"></div>
+
+        <section class="center">
+          <div class="score-row" id="scoreRow">
+            <div class="score-num blue" id="blueScore">0</div>
+            <div class="score-sep">—</div>
+            <div class="score-num red" id="redScore">0</div>
+          </div>
+          <div class="vs">VS</div>
+          <div class="order" id="draftOrder" hidden></div>
+          <div class="tournament" id="tournament">
+            <div class="tour-name" id="tourName">MLBB CHAMPIONSHIP SERIES</div>
+            <div class="tour-match" id="tourMatch">LIVE DRAFT</div>
+          </div>
+        </section>
+
+        <div class="bans-col" id="redBans"></div>
+
+        <section class="team-col red">
+          <div class="team-head">
+            <div class="team-logo-wrap" id="redLogoWrap">
+              <img id="redLogo" alt="" hidden>
+              <div class="logo-fallback" id="redLogoFb">RED</div>
+            </div>
+            <div class="team-meta">
+              <div class="team-name" id="redName">RED TEAM</div>
+              <div class="team-side">RED SIDE</div>
+            </div>
+          </div>
+          <div class="pick-slots" id="redPicks"></div>
+        </section>
+      </main>
+
+    </div>
+  </div>
+
+  <script src="/static/store.js"></script>
+<script>
+(function () {
+'use strict';
+/* Broadcast overlay: only on-air information is rendered here. Operator
+   details (status, connection, turn/step counters, toasts, pause banners) have
+   no render code in this file at all. */
+var store = new DraftKit.Store();
+function $(id) { return document.getElementById(id); }
+var stage = $('stage');
+var els = {
+hexBg: $('hexBg'), top: $('top'), timerVal: $('timerVal'), otBadge: $('otBadge'),
+timerBar: $('timerBar'), timerBarFill: $('timerBarFill'),
+actionLabel: $('actionLabel'), prepLabel: $('prepLabel'), pauseMark: $('pauseMark'),
+chevBlue: $('chevBlue'), chevRed: $('chevRed'), brandSub: $('brandSub'),
+blueName: $('blueName'), redName: $('redName'),
+blueLogo: $('blueLogo'), redLogo: $('redLogo'),
+blueLogoWrap: $('blueLogoWrap'), redLogoWrap: $('redLogoWrap'),
+blueLogoFb: $('blueLogoFb'), redLogoFb: $('redLogoFb'),
+bluePicks: $('bluePicks'), redPicks: $('redPicks'),
+blueBans: $('blueBans'), redBans: $('redBans'),
+scoreRow: $('scoreRow'), blueScore: $('blueScore'), redScore: $('redScore'),
+draftOrder: $('draftOrder'), tournament: $('tournament'),
+tourName: $('tourName'), tourMatch: $('tourMatch'),
+teamColBlue: document.querySelector('.team-col.blue'),
+teamColRed: document.querySelector('.team-col.red'),
+board: document.querySelector('.board')
+};
+function fitStage() {
+var w = window.innerWidth || 1920;
+var h = window.innerHeight || 1080;
+var s = Math.min(w / 1920, h / 1080);
+var x = (1920 - 1920 * s) / 2;
+var y = (1080 - 1080 * s) / 2;
+stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
+}
+window.addEventListener('resize', fitStage);
+fitStage();
+function el(tag, cls, text) {
+var n = document.createElement(tag);
+if (cls) n.className = cls;
+if (text !== undefined && text !== null) n.textContent = String(text);
+return n;
+}
+function safeImg(url) { return DraftKit.isSafeUrl(url) ? url : ''; }
+/* heroImg2 draws a hero image from an explicit URL (thumb or portrait). */
+function heroImg2(hero, src, cls) {
+var img = el('img', cls);
+img.alt = hero && hero.name ? hero.name : '';
+img.decoding = 'async';
+img.loading = 'eager';
+img.style.objectPosition = DraftKit.cropPosition(hero);
+img.addEventListener('error', function () { img.style.display = 'none'; });
+img.src = src;
+return img;
+}
+function roleClass(role) {
+return 'role-' + String(role || '').toLowerCase().replace(/[^a-z]/g, '');
+}
+function initials(name) {
+var parts = String(name || '').trim().split(/\s+/);
+var out = '';
+for (var i = 0; i < parts.length && out.length < 2; i++) {
+if (parts[i]) out += parts[i].charAt(0).toUpperCase();
+}
+return out || '?';
+}
+function fitText(node, minPx) {
+if (!node) return;
+var max = parseFloat(node.getAttribute('data-fit-max'));
+if (!isFinite(max) || max <= 0) {
+max = parseFloat(window.getComputedStyle(node).fontSize) || 24;
+node.setAttribute('data-fit-max', String(max));
+}
+var floor = minPx > 0 ? minPx : 16;
+if (floor > max) floor = max;
+node.style.whiteSpace = 'nowrap';
+node.style.overflow = 'hidden';
+node.style.textOverflow = 'clip';
+var size = max;
+node.style.fontSize = size + 'px';
+if (node.clientWidth > 0) {
+while (size > floor && node.scrollWidth > node.clientWidth) {
+size = Math.max(floor, size - 1);
+node.style.fontSize = size + 'px';
+}
+if (node.scrollWidth > node.clientWidth) node.style.textOverflow = 'ellipsis';
+}
+}
+function sideCounts(st, side) {
+var seq = (st && st.sequence) || [];
+var out = { ban: 0, pick: 0 };
+for (var i = 0; i < seq.length; i++) {
+var t = seq[i] || {};
+if (t.side !== side) continue;
+var n = Math.max(1, Number(t.count) || 1);
+if (t.action === 'ban') out.ban += n;
+else if (t.action === 'pick') out.pick += n;
+}
+return out;
+}
+/* orderText lists the draft order (the plan is broadcast-safe). */
+function orderText(t) {
+if (!t) return '';
+if (t.action === 'swap' || t.side === 'both') return 'SWAP PHASE';
+var label = (t.side === 'blue' ? 'BLUE' : 'RED') + ' ' + String(t.action || '').toUpperCase();
+if (Number(t.count) > 1) label += ' ×' + t.count;
+return label;
+}
+function findLock(list, slotNum) {
+list = list || [];
+for (var i = 0; i < list.length; i++) {
+if (list[i] && Number(list[i].slot) === Number(slotNum)) return list[i];
+}
+return null;
+}
+function spellLabel(id, spell) {
+var name = spell && spell.name ? spell.name : String(id || '');
+var letters = name.replace(/[^A-Za-z0-9]/g, '');
+return (letters || 'SP').substring(0, 3).toUpperCase();
+}
+/* ---------- Preloading: decode every image before showing it ---------- */
+var preloaded = {};
+var pending = 0;
+function feed(url) {
+if (!url || preloaded[url]) return;
+preloaded[url] = true;
+pending++;
+}
+function settle() {
+if (pending > 0) pending--;
+if (pending <= 0) document.body.setAttribute('data-loaded', '1');
+}
+function preloadAll(st) {
+var urls = {};
+function add(u) { if (safeImg(u)) urls[u] = true; }
+add(st.blue && st.blue.logo);
+add(st.red && st.red.logo);
+var heroes = store.heroes || [];
+for (var i = 0; i < heroes.length; i++) {
+add(store.heroThumb(heroes[i]));
+add(store.heroPortrait(heroes[i]));
+}
+var spells = store.spells || [];
+for (var s = 0; s < spells.length; s++) add(spells[s].img);
+var list = Object.keys(urls);
+for (var k = 0; k < list.length; k++) {
+var u = list[k];
+if (preloaded[u]) continue;
+preloaded[u] = true;
+pending++;
+var im = new Image();
+im.decoding = 'async';
+im.onload = im.onerror = settle;
+im.src = u;
+}
+if (pending <= 0) document.body.setAttribute('data-loaded', '1');
+}
+/* ---------- Slots ---------- */
+var firstRender = true;
+var slotValues = {};
+function slotValue(slot) {
+if (!slot) return '';
+if (slot.heroId) return 'h' + slot.heroId;
+if (slot.skipped) return 'skip';
+return '';
+}
+function detectChanges(st) {
+var fresh = {};
+var d = (st && st.draft) || {};
+var kinds = ['bans', 'picks'];
+var sides = ['blue', 'red'];
+for (var k = 0; k < kinds.length; k++) {
+var listName = kinds[k];
+var act = listName === 'bans' ? 'ban' : 'pick';
+for (var s = 0; s < sides.length; s++) {
+var list = (d[listName] && d[listName][sides[s]]) || [];
+var count = sideCounts(st, sides[s])[act];
+for (var i = 0; i < count; i++) {
+var key = act + '-' + sides[s] + '-' + i;
+var val = slotValue(findLock(list, i + 1));
+fresh[key] = !firstRender && !!val && val !== (slotValues[key] || '');
+slotValues[key] = val;
+}
+}
+}
+firstRender = false;
+return fresh;
+}
+function computeActive(st) {
+var out = { keys: {}, next: '' };
+var d = (st && st.draft) || {};
+if (d.status !== 'running') return out;
+var view = store.stepView();
+var step = view.step;
+if (view.isPrep || !step) return out;
+if (step.action !== 'ban' && step.action !== 'pick') return out;
+if (step.side !== 'blue' && step.side !== 'red') return out;
+var list = (d[step.action === 'ban' ? 'bans' : 'picks'] || {})[step.side] || [];
+var taken = {};
+for (var i = 0; i < list.length; i++) {
+if (list[i]) taken[Number(list[i].slot)] = true;
+}
+var total = sideCounts(st, step.side)[step.action];
+var remaining = (view.slotsInTurn || 1) - (view.slotInTurn || 0);
+if (remaining < 1) remaining = 1;
+for (var slot = 1; slot <= total && remaining > 0; slot++) {
+if (taken[slot]) continue;
+var key = step.action + '-' + step.side + '-' + (slot - 1);
+out.keys[key] = true;
+if (!out.next) out.next = key;
+remaining--;
+}
+return out;
+}
+/* ---------- Teams ---------- */
+function updateTeam(side, st) {
+var team = st[side] || {};
+var settings = st.settings || {};
+var nameEl = els[side + 'Name'];
+var logo = els[side + 'Logo'];
+var fb = els[side + 'LogoFb'];
+var wrap = els[side + 'LogoWrap'];
+var name = team.name || (side === 'blue' ? 'BLUE TEAM' : 'RED TEAM');
+if (nameEl.textContent !== name) nameEl.textContent = name;
+fitText(nameEl, 24);
+var showLogos = settings.showTeamLogos !== false;
+wrap.hidden = !showLogos;
+if (!showLogos) return;
+fb.textContent = String(team.code || team.name || side).replace(/\s+/g, '').substring(0, 3).toUpperCase();
+if (safeImg(team.logo) && logo._failedSrc !== team.logo) {
+if (logo.getAttribute('src') !== team.logo) logo.src = team.logo;
+logo.hidden = false;
+fb.hidden = true;
+logo.onerror = function () {
+logo._failedSrc = team.logo;
+logo.hidden = true;
+fb.hidden = false;
+};
+} else {
+logo.hidden = true;
+fb.hidden = false;
+}
+}
+function updateTournament(st) {
+var tour = st.tournament || {};
+var settings = st.settings || {};
+var name = tour.name || 'MLBB CHAMPIONSHIP SERIES';
+var parts = [];
+if (tour.stage) parts.push(tour.stage);
+if (tour.match) parts.push(tour.match);
+var sub = parts.length ? parts.join(' · ') : 'LIVE DRAFT';
+if (els.tourName.textContent !== name) els.tourName.textContent = name;
+if (els.tourMatch.textContent !== sub) els.tourMatch.textContent = sub;
+fitText(els.tourName, 16);
+fitText(els.tourMatch, 14);
+if (els.brandSub.textContent !== name) els.brandSub.textContent = name;
+els.tournament.hidden = settings.showTournamentBar === false;
+}
+/* ---------- Bans & picks ---------- */
+function renderBans(side, st, active, fresh) {
+var wrap = els[side + 'Bans'];
+wrap.textContent = '';
+wrap.appendChild(el('div', 'ban-title', side === 'blue' ? 'BLUE BANS' : 'RED BANS'));
+var list = (st.draft && st.draft.bans && st.draft.bans[side]) || [];
+var total = sideCounts(st, side).ban;
+for (var i = 0; i < total; i++) {
+var slot = findLock(list, i + 1);
+var key = 'ban-' + side + '-' + i;
+var hero = store.heroForSlot(slot);
+var skipped = !!(slot && slot.skipped);
+var node = el('div', 'ban-slot');
+if (hero) node.classList.add('filled');
+if (skipped && !hero) node.classList.add('skipped');
+if (active.keys[key]) node.classList.add('active-slot');
+if (active.next === key) node.classList.add('next-slot');
+if (fresh[key]) node.classList.add('reveal');
+if (hero) {
+var src = safeImg(store.heroThumb(hero));
+if (src) node.appendChild(heroImg2(hero, src, 'ban-img'));
+else node.appendChild(el('div', 'ban-fallback', hero.name || 'HERO'));
+node.appendChild(el('div', 'ban-veil'));
+node.appendChild(el('div', 'ban-x', '✕'));
+node.title = hero.name || '';
+node.setAttribute('aria-label', 'Banned: ' + (hero.name || ''));
+} else if (skipped) {
+node.appendChild(el('span', 'ban-skip', 'SKIP'));
+node.setAttribute('aria-label', 'Ban skipped');
+} else {
+node.setAttribute('aria-label', 'Empty ban slot ' + (i + 1));
+}
+wrap.appendChild(node);
+}
+}
+function renderPicks(side, st, active, fresh) {
+var wrap = els[side + 'Picks'];
+wrap.textContent = '';
+var team = st[side] || {};
+var players = team.players || [];
+var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
+var settings = st.settings || {};
+var showNames = settings.showPlayerNames !== false;
+var showRoles = settings.showHeroRoles !== false;
+var total = sideCounts(st, side).pick;
+for (var i = 0; i < total; i++) {
+var slot = findLock(picks, i + 1);
+var player = (slot && !slot.skipped && slot.playerIndex >= 0 && slot.playerIndex < players.length)
+? (players[slot.playerIndex] || {}) : null;
+var spellId = (slot && !slot.skipped && slot.spellId) ? String(slot.spellId) : '';
+var hero = store.heroForSlot(slot);
+var skipped = !!(slot && slot.skipped);
+var key = 'pick-' + side + '-' + i;
+var node = el('div', 'pick-slot');
+if (hero) node.classList.add('filled');
+else if (skipped) node.classList.add('skipped');
+else node.classList.add('empty');
+if (active.keys[key]) node.classList.add('active-slot');
+if (active.next === key) node.classList.add('next-slot');
+if (fresh[key]) node.classList.add('reveal');
+var imgWrap = el('div', 'pick-img');
+if (hero) {
+var src = safeImg(store.heroPortrait(hero));
+if (src) imgWrap.appendChild(heroImg2(hero, src, ''));
+else imgWrap.appendChild(el('div', 'pick-hero-fallback', hero.name || 'HERO'));
+} else if (skipped) {
+imgWrap.appendChild(el('span', 'pick-skip-mark', 'SKIP'));
+} else {
+imgWrap.appendChild(el('div', 'pick-empty-num', i + 1));
+}
+if (hero && spellId) {
+var sp = store.spell(spellId);
+var badge = el('div', 'pick-spell');
+if (sp && safeImg(sp.img)) {
+var simg = el('img');
+simg.alt = sp.name || spellId;
+simg.decoding = 'async';
+simg.addEventListener('error', function () { simg.style.display = 'none'; });
+simg.src = sp.img;
+badge.appendChild(simg);
+} else {
+badge.appendChild(el('span', '', spellLabel(spellId, sp)));
+}
+badge.title = sp && sp.name ? sp.name : spellId;
+imgWrap.appendChild(badge);
+}
+node.appendChild(imgWrap);
+var info = el('div', 'pick-info');
+var playerEl = null;
+var heroNameEl = null;
+if (showNames && player) {
+playerEl = el('div', 'pick-player', player.name || ('PLAYER ' + (slot.playerIndex + 1)));
+info.appendChild(playerEl);
+} else if (showNames && !skipped && hero) {
+playerEl = el('div', 'pick-player dim', 'PICK ' + (i + 1));
+info.appendChild(playerEl);
+}
+if (hero) {
+heroNameEl = el('div', 'pick-hero-name', hero.name || '');
+info.appendChild(heroNameEl);
+if (showRoles && (hero.role || hero.role2)) {
+var roles = el('div', 'pick-roles');
+if (hero.role) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role), hero.role));
+if (hero.role2) roles.appendChild(el('span', 'role-tag ' + roleClass(hero.role2), hero.role2));
+info.appendChild(roles);
+}
+} else if (skipped) {
+info.appendChild(el('div', 'pick-skipped-label', 'SKIPPED'));
+}
+node.appendChild(info);
+var avatar = el('div', 'pick-avatar');
+if (player) {
+var pfb = el('div', 'avatar-fallback', initials(player.name));
+if (safeImg(player.img)) {
+var pimg = el('img');
+pimg.alt = player.name || '';
+pimg.decoding = 'async';
+pimg.addEventListener('error', function () {
+pimg.hidden = true;
+pfb.hidden = false;
+});
+pimg.src = player.img;
+pfb.hidden = true;
+avatar.appendChild(pimg);
+}
+avatar.appendChild(pfb);
+}
+node.appendChild(avatar);
+wrap.appendChild(node);
+if (playerEl) fitText(playerEl, 20);
+if (heroNameEl) fitText(heroNameEl, 14);
+}
+}
+function renderCenter(st) {
+var settings = st.settings || {};
+els.scoreRow.hidden = settings.showScores === false;
+els.blueScore.textContent = String((st.blue && st.blue.score) || 0);
+els.redScore.textContent = String((st.red && st.red.score) || 0);
+var showOrder = settings.showDraftOrder === true;
+els.draftOrder.hidden = !showOrder;
+els.draftOrder.textContent = '';
+if (!showOrder) return;
+var seq = st.sequence || [];
+var view = store.stepView();
+var d = st.draft || {};
+var curTurn = (d.status === 'running' || d.status === 'paused') ? view.turnIndex : -1;
+if (d.status === 'done') curTurn = seq.length;
+var max = 8;
+var start = 0;
+if (seq.length > max) {
+start = Math.max(0, curTurn - 2);
+if (start + max > seq.length) start = Math.max(0, seq.length - max);
+}
+var end = Math.min(seq.length, start + max);
+for (var i = start; i < end; i++) {
+var t = seq[i] || {};
+var isCurrent = i === curTurn && d.status !== 'done' && d.status !== 'idle';
+var isDone = (curTurn >= 0 && i < curTurn) || d.status === 'done';
+var row = el('div', 'order-item' + (isCurrent ? ' current' : '') + (isDone ? ' done' : ''));
+var dotClass = 'order-dot' + (t.side === 'blue' ? ' blue' : (t.side === 'red' ? ' red' : ' both'));
+row.appendChild(el('span', dotClass));
+var stepSpan = el('span', '', (i + 1) + '. ' + orderText(t));
+stepSpan.style.display = 'block';
+stepSpan.style.flex = '1';
+stepSpan.style.minWidth = '0';
+row.appendChild(stepSpan);
+els.draftOrder.appendChild(row);
+fitText(stepSpan, 14);
+}
+if (!seq.length) els.draftOrder.appendChild(el('div', 'order-item', 'NO DRAFT ORDER'));
+}
+/* ---------- Chevrons & action label ---------- */
+function activeSides(st) {
+var d = (st && st.draft) || {};
+if (d.status !== 'running' && d.status !== 'paused') return { blue: false, red: false };
+var view = store.stepView();
+if (view.isPrep || !view.step) return { blue: false, red: false };
+var side = view.step.side;
+return { blue: side === 'blue' || side === 'both', red: side === 'red' || side === 'both' };
+}
+function setChevrons(node, isRed, on, paused, level, mirror) {
+var cls = 'chevrons ' + (isRed ? 'red' : 'blue');
+if (mirror) cls += ' mirror';
+if (on) cls += ' show';
+if (paused) cls += ' paused';
+if (level === 'warn') cls += ' warn';
+else if (level === 'crit') cls += ' crit';
+if (node.className !== cls) node.className = cls;
+}
+function actionInfo(st) {
+var view = store.stepView();
+var d = st.draft || {};
+if (view.isPrep || !view.turn) return null;
+var t = view.turn;
+if (t.action === 'swap' || t.side === 'both') return { text: 'SWAP PHASE', side: 'both' };
+if (d.status !== 'running' && d.status !== 'paused') return null;
+var text = String(t.action || '').toUpperCase();
+var n = Math.max(1, Number(t.count) || 1);
+if (n > 1) text += ' ' + Math.min((view.slotInTurn || 0) + 1, n) + ' OF ' + n;
+return { text: text, side: t.side };
+}
+function updateActions(st) {
+var settings = st.settings || {};
+var d = st.draft || {};
+var info = actionInfo(st);
+var side = info ? info.side : '';
+var paused = d.status === 'paused';
+var level = '';
+if (d.status === 'running' && store.timerLive()) {
+var secs = Math.ceil(store.remainingMs() / 1000);
+if (secs <= 5 && settings.critAt5 !== false) level = 'crit';
+else if (secs <= 10 && settings.warnAt10 !== false) level = 'warn';
+}
+var mirror = settings.chevronTowardCenter === true;
+var act = activeSides(st);
+setChevrons(els.chevBlue, false, act.blue, paused, level, mirror);
+setChevrons(els.chevRed, true, act.red, paused, level, mirror);
+var label = els.actionLabel;
+if (info && settings.showActionLabel !== false) {
+label.hidden = false;
+var lc = 'action-label ' + side;
+if (label.className !== lc) label.className = lc;
+if (label.textContent !== info.text) label.textContent = info.text;
+} else {
+label.hidden = true;
+}
+var prep = !!(d.status === 'running' && d.timer && d.timer.phase === 'prep');
+els.prepLabel.hidden = !prep;
+if (prep) els.prepLabel.textContent = 'DRAFT STARTS IN';
+els.pauseMark.hidden = !(paused && settings.showPauseIndicator === true);
+if (els.teamColBlue) els.teamColBlue.classList.toggle('acting', !!act.blue);
+if (els.teamColRed) els.teamColRed.classList.toggle('acting', !!act.red);
+}
+/* ---------- Side swap animation ---------- */
+var shownSwapGen = -1;
+function playSwap() {
+if (!els.board) return;
+var gen = store.swapGen || 0;
+if (shownSwapGen < 0) { shownSwapGen = gen; return; }
+if (gen === shownSwapGen) return;
+shownSwapGen = gen;
+els.board.classList.remove('swapping');
+void els.board.offsetWidth;
+els.board.classList.add('swapping');
+window.setTimeout(function () { els.board.classList.remove('swapping'); }, 520);
+}
+/* ---------- Clock ---------- */
+function updateClock() {
+var st = store.state;
+if (!st) return;
+var d = st.draft || {};
+var t = d.timer || {};
+var settings = st.settings || {};
+var live = store.timerLive();
+var ms = store.remainingMs();
+var secs = Math.max(0, Math.ceil(ms / 1000));
+var idle = d.status === 'idle' || d.status === 'done' || t.phase === 'complete' || !t.phase;
+var text = idle ? '--' : DraftKit.clockText(ms);
+if (els.timerVal.textContent !== text) els.timerVal.textContent = text;
+var cls = 'timer';
+if (d.status === 'paused') cls += ' frozen';
+if (live) {
+if (secs <= 5 && settings.critAt5 !== false) cls += ' crit';
+else if (secs <= 10 && settings.warnAt10 !== false) cls += ' warn';
+}
+if (els.timerVal.className !== cls) els.timerVal.className = cls;
+var dur = Number(t.durationMs) || 0;
+var frac = 0;
+if (!idle && dur > 0) {
+frac = live ? ms / dur : (d.status === 'paused' ? (Number(t.remainingMs) || ms) / dur : ms / dur);
+if (!isFinite(frac) || frac < 0) frac = 0;
+if (frac > 1) frac = 1;
+}
+els.timerBarFill.style.width = (frac * 100).toFixed(2) + '%';
+var barCls = 'timer-bar-fill';
+if (live && secs <= 5 && settings.critAt5 !== false) barCls += ' crit';
+else if (live && secs <= 10 && settings.warnAt10 !== false) barCls += ' warn';
+if (els.timerBarFill.className !== barCls) els.timerBarFill.className = barCls;
+els.otBadge.hidden = t.phase !== 'overtime';
+var topCls = 'top';
+if (settings.showTimer === false) topCls += ' hide-timer';
+if (settings.showTimerBar === false) topCls += ' hide-timer-bar';
+if (els.top.className !== topCls) els.top.className = topCls;
+updateActions(st);
+}
+/* ---------- Lifecycle ---------- */
+// renderAll paints every panel independently: one failing section must never
+// leave the rest of the overlay blank.
+function renderAll() {
+var st = store.state;
+if (!st) return;
+var fresh = {};
+var active = { keys: {}, next: '' };
+var step = function (name, fn) {
+try {
+fn();
+} catch (err) {
+if (window.console && console.error) console.error('[overlay] ' + name, err);
+}
+};
+step('changes', function () {
+fresh = detectChanges(st);
+active = computeActive(st);
+});
+step('team-blue', function () {
+updateTeam('blue', st);
+});
+step('team-red', function () {
+updateTeam('red', st);
+});
+step('tournament', function () {
+updateTournament(st);
+});
+step('background', function () {
+els.hexBg.hidden = (st.settings || {}).showHexBg === false;
+});
+step('bans-blue', function () {
+renderBans('blue', st, active, fresh);
+});
+step('bans-red', function () {
+renderBans('red', st, active, fresh);
+});
+step('picks-blue', function () {
+renderPicks('blue', st, active, fresh);
+});
+step('picks-red', function () {
+renderPicks('red', st, active, fresh);
+});
+step('center', function () {
+renderCenter(st);
+});
+step('clock', function () {
+updateClock();
+});
+step('swap', function () {
+playSwap();
+});
+}
+store.on('update', function () { if (store.state) renderAll(); });
+store.on('snapshot', function () {
+if (!store.state) return;
+preloadAll(store.state);
+window.requestAnimationFrame(function () { renderAll(); });
+});
+function refitAfterFonts() {
+if (!document.fonts || !document.fonts.load) return;
+Promise.all([
+document.fonts.load('500 32px "Chakra Petch"'),
+document.fonts.load('600 32px "Chakra Petch"'),
+document.fonts.load('700 32px "Chakra Petch"'),
+document.fonts.load('700 32px "Orbitron"'),
+document.fonts.load('900 32px "Orbitron"')
+]).then(function () {
+if (store.state) renderAll();
+}, function () { /* keep fallback-fit labels */ });
+}
+refitAfterFonts();
+window.setInterval(updateClock, 100);
+store.start();
+})();
+</script>
+</body>
+
+</html>

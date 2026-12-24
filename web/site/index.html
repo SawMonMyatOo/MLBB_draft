@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MLBB Draft — Control Panel</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/chakra-petch-latin-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/orbitron-latin-900.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+
+<body data-ready="0">
+  <!-- ===== TOP BAR ===== -->
+  <header class="topbar">
+    <a class="brand" href="#draft" aria-label="MLBB Draft control panel">
+      <span class="brand-main">MLBB<span>DRAFT</span></span>
+      <span class="brand-tag">CONTROL</span>
+    </a>
+
+    <div class="session-chip" id="sessionChip" title="Live draft session">
+      <span class="status-badge idle" id="sessionBadge">IDLE</span>
+      <span class="hdr-timer" id="sessionTimer">—</span>
+      <span class="hdr-divider"></span>
+      <span class="hdr-turn" id="sessionTurn">WAITING TO START</span>
+    </div>
+
+    <div class="topbar-right">
+      <button class="heroes-badge" id="heroesBadge" type="button" hidden>0 new heroes available</button>
+      <span class="conn-pill off" id="connPill"><span class="dot"></span><span id="connText">CONNECTING</span></span>
+      <a class="top-link" href="/display" target="_blank" rel="noopener">Display ↗</a>
+      <a class="top-link" href="/loading" target="_blank" rel="noopener">Loading ↗</a>
+      <button class="top-link as-btn" id="btnLogout" type="button">Log out</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ===== SIDEBAR ===== -->
+    <aside class="sidebar" id="sidebar" aria-label="Sections">
+      <nav class="side-group">
+        <div class="side-label">Control</div>
+        <a class="side-item" href="#draft" data-section="draft">Draft Control</a>
+        <a class="side-item" href="#timer" data-section="timer">Timer &amp; Rules</a>
+        <a class="side-item" href="#order" data-section="order">Ban/Pick Order</a>
+      </nav>
+      <nav class="side-group">
+        <div class="side-label">Teams</div>
+        <a class="side-item" href="#blue" data-section="blue"><span class="side-mark blue"></span>Blue Team</a>
+        <a class="side-item" href="#red" data-section="red"><span class="side-mark red"></span>Red Team</a>
+      </nav>
+      <nav class="side-group">
+        <div class="side-label">Catalog</div>
+        <a class="side-item" href="#heroes" data-section="heroes">Hero Pool</a>
+        <a class="side-item" href="#spells" data-section="spells">Spell Pool</a>
+      </nav>
+      <nav class="side-group">
+        <div class="side-label">Broadcast</div>
+        <a class="side-item" href="#tournament" data-section="tournament">Tournament Info</a>
+        <a class="side-item" href="#display" data-section="display">Display Settings</a>
+        <a class="side-item" href="#data" data-section="data">Data &amp; Backup</a>
+      </nav>
+      <div class="side-foot">
+        <div class="side-foot-title">OBS BROWSER SOURCES</div>
+        <div class="side-foot-text">1920 × 1080 · no custom CSS needed</div>
+      </div>
+    </aside>
+
+    <!-- ===== MAIN ===== -->
+    <main class="main" id="main">
+
+      <!-- ============ DRAFT CONTROL ============ -->
+      <section class="section" id="sec-draft" data-section="draft">
+        <div class="section-head">
+          <div>
+            <h1>Draft Control</h1>
+            <p>Run the live draft session. Overlays update instantly through the server push stream.</p>
+          </div>
+        </div>
+
+        <div class="dc-top">
+          <div class="card dc-status-card">
+            <div class="dc-status-line">
+              <span class="status-badge idle" id="dcStatusBadge">IDLE</span>
+              <span class="muted" id="dcStatusText">Ready to start</span>
+            </div>
+            <div class="dc-timer-row">
+              <div class="dc-chevrons" id="dcChev" aria-hidden="true"></div>
+              <div class="dc-timer-wrap">
+                <span class="dc-timer" id="dcTimer">—</span>
+                <span class="dc-timer-unit">sec</span>
+              </div>
+              <div class="dc-phase">
+                <div class="dc-phase-label" id="dcPhase">READY</div>
+                <div class="dc-turn" id="dcTurn">WAITING TO START</div>
+                <div class="dc-step-meta" id="dcStepMeta">—</div>
+              </div>
+            </div>
+            <div class="dc-actions">
+              <button class="btn btn-green" id="btnStart" type="button">▶ Start Draft</button>
+              <button class="btn btn-gold" id="btnPause" type="button">⏸ Pause</button>
+              <button class="btn btn-green" id="btnResume" type="button">▶ Resume</button>
+              <button class="btn btn-ghost" id="btnSkipSlot" type="button">⏭ Skip Slot</button>
+              <button class="btn btn-ghost" id="btnSkipTurn" type="button">⏭ Skip Turn</button>
+              <button class="btn btn-ghost" id="btnUndo" type="button">↩ Undo</button>
+              <button class="btn btn-danger" id="btnReset" type="button">↺ Reset Draft</button>
+              <button class="btn btn-gold" id="btnSwapSides" type="button">⇄ Swap Sides</button>
+              <button class="btn btn-ghost" id="btnNextGame" type="button">▶ Next Game</button>
+            </div>
+            <p class="hint swap-hint" id="swapSidesHint" hidden>Reset the draft first — sides can only swap while the draft
+              is idle.</p>
+            <p class="hint">Start arms the draft at the opening turn (or preparation countdown) in a paused state; press
+              Resume to launch the countdown. A turn with several bans or picks shares one countdown. Skip Slot skips
+              only the current slot; Skip Turn skips every remaining slot in the turn. Reset clears picks, bans and
+              history but keeps teams, order and settings.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Phase Progress</div>
+              <span class="muted small" id="orderSummary">—</span>
+            </div>
+            <div class="phase-steps" id="phaseSteps"></div>
+            <div class="swap-area" id="swapArea" hidden>
+              <div class="swap-title">Swap Phase</div>
+              <div class="swap-hint" id="swapHint">Click two picks on the same team to swap them, then finish the swap
+                phase.</div>
+              <div class="swap-cols">
+                <div class="swap-col blue">
+                  <div class="swap-col-title">BLUE TEAM</div>
+                  <div class="swap-list" id="swapBlue"></div>
+                </div>
+                <div class="swap-col red">
+                  <div class="swap-col-title">RED TEAM</div>
+                  <div class="swap-list" id="swapRed"></div>
+                </div>
+              </div>
+              <button class="btn btn-gold" id="btnFinishSwap" type="button">✔ Finish Swap Phase</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Live Draft Board</div>
+            <span class="muted small">Bans and picks as they appear on the broadcast overlay</span>
+          </div>
+          <div class="board" id="draftBoard"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Quick Ban / Pick</div>
+            <span class="muted small" id="quickCount">—</span>
+          </div>
+          <div class="context-line" id="quickContext">Waiting for the server…</div>
+          <div class="filter-bar">
+            <input class="inp search" id="quickSearch" type="search" placeholder="Search heroes…" autocomplete="off"
+              aria-label="Search heroes for quick ban/pick">
+            <div class="chips" id="quickRoleChips"></div>
+            <label class="sort-wrap"><span class="muted small">Sort</span>
+              <select class="inp inp-sm" id="quickSort" aria-label="Sort quick heroes">
+                <option value="id">By ID</option>
+                <option value="alpha">A–Z</option>
+              </select>
+            </label>
+          </div>
+          <div class="hero-grid" id="quickHeroGrid"></div>
+        </div>
+      </section>
+
+      <!-- ============ TIMER & RULES ============ -->
+      <section class="section" id="sec-timer" data-section="timer">
+        <div class="section-head">
+          <div>
+            <h1>Timer &amp; Rules</h1>
+            <p>Countdown lengths and automatic behavior. Timer changes apply to steps started after saving.</p>
+          </div>
+          <span class="dirty-pill" id="settingsDirty" hidden>UNSAVED CHANGES</span>
+        </div>
+
+        <div class="card" id="timerForm">
+          <div class="card-title">Durations</div>
+          <div class="form-grid five">
+            <label class="field">
+              <span class="lbl">Ban timer (per turn) <em>seconds</em></span>
+              <input class="inp" id="setBanTimer" type="number" min="0" max="86400" step="1" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span class="lbl">Pick timer (per turn) <em>seconds</em></span>
+              <input class="inp" id="setPickTimer" type="number" min="0" max="86400" step="1" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span class="lbl">Swap timer <em>seconds</em></span>
+              <input class="inp" id="setSwapTimer" type="number" min="0" max="86400" step="1" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span class="lbl">Preparation <em>seconds</em></span>
+              <input class="inp" id="setPrepTimer" type="number" min="0" max="86400" step="1" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span class="lbl">Overtime <em>seconds</em></span>
+              <input class="inp" id="setOvertimeTimer" type="number" min="0" max="86400" step="1" inputmode="numeric">
+            </label>
+          </div>
+          <p class="hint">Applies once per turn. A turn with 2 picks shares this one countdown.</p>
+          <p class="hint">Set a duration to 0 to disable that countdown (for example Preparation 0 skips the pre-draft
+            countdown, Overtime 0 disables extra time). A per-turn override in the Ban/Pick Order editor wins over these
+            defaults.</p>
+
+          <div class="divider"></div>
+          <div class="card-title">Behavior</div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Auto-advance on timeout</div>
+              <div class="toggle-desc">When a turn timer reaches zero, fill every remaining slot in the turn and start the
+                next turn’s fresh timer. When off, the timer holds at 00 and shows TIME UP.</div>
+            </div>
+            <label class="switch"><input id="setAutoAdvance" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Sound alerts</div>
+              <div class="toggle-desc">Play beeps on the OBS overlays for picks, bans and warnings</div>
+            </div>
+            <label class="switch"><input id="setSoundAlerts" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Warning at 10 seconds</div>
+              <div class="toggle-desc">Flash the overlay timer orange at 10 seconds remaining</div>
+            </div>
+            <label class="switch"><input id="setWarnAt10" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Critical alert at 5 seconds</div>
+              <div class="toggle-desc">Flash the overlay timer red at 5 seconds remaining</div>
+            </div>
+            <label class="switch"><input id="setCritAt5" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="field narrow">
+            <label class="lbl" for="setOnTimeout">When a timer expires</label>
+            <select class="inp" id="setOnTimeout">
+              <option value="skip">Skip all remaining slots in the turn</option>
+              <option value="random">Auto-pick a random available hero per remaining slot</option>
+            </select>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-gold" id="btnSaveSettings" type="button" disabled>Save Timer &amp; Rules</button>
+            <button class="btn btn-ghost" id="btnResetSettings" type="button" disabled>Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ BAN/PICK ORDER ============ -->
+      <section class="section" id="sec-order" data-section="order">
+        <div class="section-head">
+          <div>
+            <h1>Ban/Pick Order</h1>
+            <p>The order can only be edited while the draft is idle. Reset the draft to unlock editing. Each row is one
+              turn: consecutive slots with the same side and action share a single countdown; a swap is always its own
+              final turn.</p>
+          </div>
+          <span class="dirty-pill" id="seqDirtyPill" hidden>UNSAVED ORDER</span>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Presets</div>
+          <div class="preset-row">
+            <button class="preset-card" id="presetRanked" type="button">
+              <span class="preset-name">Ranked</span>
+              <span class="preset-desc">5 alternating bans, 10 snake picks, final swap turn · 17 turns / 21 steps</span>
+            </button>
+            <button class="preset-card" id="presetTournament" type="button">
+              <span class="preset-name">Tournament (MPL)</span>
+              <span class="preset-desc">3 bans, 6 picks, 2 bans, 4 picks, final swap turn · 18 turns / 21 steps</span>
+            </button>
+            <button class="preset-card" id="presetLegacy" type="button">
+              <span class="preset-name">Legacy 20</span>
+              <span class="preset-desc">3 bans, 6 picks, 2 bans, 4 picks, no swap · 17 turns / 20 steps</span>
+            </button>
+          </div>
+          <p class="hint" id="orderLockedHint" hidden>Order editing is locked while a draft is in progress. Press Reset
+            Draft on the Draft Control page first.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Sequence</div>
+            <span class="muted small" id="seqCountText">—</span>
+          </div>
+          <div class="seq-editor" id="seqEditor"></div>
+          <div class="seq-add" id="seqAddBar">
+            <button class="btn btn-ghost btn-sm" type="button" data-add="blue-ban">+ Blue Ban</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-add="red-ban">+ Red Ban</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-add="blue-pick">+ Blue Pick</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-add="red-pick">+ Red Pick</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-add="swap">+ Swap Phase</button>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-gold" id="btnSaveOrder" type="button" disabled>Save Order</button>
+            <button class="btn btn-ghost" id="btnResetOrder" type="button" disabled>Discard Changes</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ BLUE TEAM ============ -->
+      <section class="section" id="sec-blue" data-section="blue">
+        <div class="section-head">
+          <div>
+            <h1 class="blue-title">Blue Team</h1>
+            <p>Identity, logo and the five players shown on the blue side of both overlays.</p>
+          </div>
+          <div class="head-actions">
+            <span class="dirty-pill" id="blueTeamDirty" hidden>UNSAVED CHANGES</span>
+            <button class="btn btn-ghost" id="btnSwapSidesBlue" type="button">⇄ Swap Sides</button>
+          </div>
+        </div>
+
+        <div class="card" id="blueTeamForm">
+          <div class="card-title">Team</div>
+          <div class="team-top">
+            <div class="logo-editor">
+              <div class="logo-box" id="blueLogoBox">
+                <img id="blueLogoImg" alt="Blue team logo" hidden>
+                <div class="logo-fb" id="blueLogoFb">BLU</div>
+              </div>
+              <input id="blueLogoFile" type="file" accept="image/*" hidden>
+              <div class="logo-btns">
+                <button class="btn btn-ghost btn-sm" id="blueLogoUpload" type="button">Upload Logo</button>
+                <button class="btn btn-ghost btn-sm" id="blueLogoRemove" type="button">Remove</button>
+              </div>
+              <div class="hint">PNG, JPG or WebP up to the upload limit. Images are resized and stored on the server.</div>
+            </div>
+            <div class="team-fields">
+              <label class="field grow">
+                <span class="lbl">Team name</span>
+                <input class="inp" id="blueName" type="text" maxlength="60" autocomplete="off">
+              </label>
+              <label class="field w-code">
+                <span class="lbl">Short code <em>max 4</em></span>
+                <input class="inp" id="blueCode" type="text" maxlength="4" autocomplete="off">
+              </label>
+              <label class="field w-score">
+                <span class="lbl">Win score</span>
+                <input class="inp" id="blueScore" type="number" min="0" step="1" inputmode="numeric">
+              </label>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-gold" id="btnSaveTeamBlue" type="button" disabled>Save Team</button>
+            <button class="btn btn-ghost" id="btnResetTeamBlue" type="button" disabled>Reset</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Players</div>
+            <span class="muted small">Player name, role and battle spell — the role order is EXP, Jungle, Mid, Gold,
+              Roam</span>
+          </div>
+          <div class="players" id="bluePlayers"></div>
+        </div>
+      </section>
+
+      <!-- ============ RED TEAM ============ -->
+      <section class="section" id="sec-red" data-section="red">
+        <div class="section-head">
+          <div>
+            <h1 class="red-title">Red Team</h1>
+            <p>Identity, logo and the five players shown on the red side of both overlays.</p>
+          </div>
+          <div class="head-actions">
+            <span class="dirty-pill" id="redTeamDirty" hidden>UNSAVED CHANGES</span>
+            <button class="btn btn-ghost" id="btnSwapSidesRed" type="button">⇄ Swap Sides</button>
+          </div>
+        </div>
+
+        <div class="card" id="redTeamForm">
+          <div class="card-title">Team</div>
+          <div class="team-top">
+            <div class="logo-editor">
+              <div class="logo-box" id="redLogoBox">
+                <img id="redLogoImg" alt="Red team logo" hidden>
+                <div class="logo-fb" id="redLogoFb">RED</div>
+              </div>
+              <input id="redLogoFile" type="file" accept="image/*" hidden>
+              <div class="logo-btns">
+                <button class="btn btn-ghost btn-sm" id="redLogoUpload" type="button">Upload Logo</button>
+                <button class="btn btn-ghost btn-sm" id="redLogoRemove" type="button">Remove</button>
+              </div>
+              <div class="hint">PNG, JPG or WebP up to the upload limit. Images are resized and stored on the server.</div>
+            </div>
+            <div class="team-fields">
+              <label class="field grow">
+                <span class="lbl">Team name</span>
+                <input class="inp" id="redName" type="text" maxlength="60" autocomplete="off">
+              </label>
+              <label class="field w-code">
+                <span class="lbl">Short code <em>max 4</em></span>
+                <input class="inp" id="redCode" type="text" maxlength="4" autocomplete="off">
+              </label>
+              <label class="field w-score">
+                <span class="lbl">Win score</span>
+                <input class="inp" id="redScore" type="number" min="0" step="1" inputmode="numeric">
+              </label>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-gold" id="btnSaveTeamRed" type="button" disabled>Save Team</button>
+            <button class="btn btn-ghost" id="btnResetTeamRed" type="button" disabled>Reset</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Players</div>
+            <span class="muted small">Player name, role and battle spell — the role order is EXP, Jungle, Mid, Gold,
+              Roam</span>
+          </div>
+          <div class="players" id="redPlayers"></div>
+        </div>
+      </section>
+
+      <!-- ============ HERO POOL ============ -->
+      <section class="section" id="sec-heroes" data-section="heroes">
+        <div class="section-head">
+          <div>
+            <h1>Hero Pool</h1>
+            <p>Manage the heroes available in the draft, their roles, tiers, crop focus and images.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-ghost" id="btnSyncHeroes" type="button">⟳ Sync Heroes</button>
+            <button class="btn btn-gold" id="btnAddHero" type="button">＋ Add Hero</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="filter-bar">
+            <input class="inp search" id="poolSearch" type="search" placeholder="Search heroes…" autocomplete="off"
+              aria-label="Search hero pool">
+            <div class="chips" id="poolRoleChips"></div>
+            <label class="sort-wrap"><span class="muted small">Sort</span>
+              <select class="inp inp-sm" id="poolSort" aria-label="Sort hero pool">
+                <option value="id">By ID</option>
+                <option value="alpha">A–Z</option>
+              </select>
+            </label>
+          </div>
+          <div class="pool-meta"><span class="muted small" id="poolCount">—</span></div>
+          <div class="hero-grid pool-grid" id="heroPoolGrid"></div>
+        </div>
+      </section>
+
+      <!-- ============ SPELL POOL ============ -->
+      <section class="section" id="sec-spells" data-section="spells">
+        <div class="section-head">
+          <div>
+            <h1>Spell Pool</h1>
+            <p>Battle spells available to players. The list order is the order shown in spell selectors.</p>
+          </div>
+          <button class="btn btn-gold" id="btnAddSpell" type="button">＋ Add Spell</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Spells</div>
+            <span class="muted small" id="spellCount">—</span>
+          </div>
+          <div class="spell-list" id="spellList"></div>
+        </div>
+      </section>
+
+      <!-- ============ TOURNAMENT INFO ============ -->
+      <section class="section" id="sec-tournament" data-section="tournament">
+        <div class="section-head">
+          <div>
+            <h1>Tournament Info</h1>
+            <p>Tournament and match details shown in the overlay headers and footers.</p>
+          </div>
+          <span class="dirty-pill" id="tourDirty" hidden>UNSAVED CHANGES</span>
+        </div>
+
+        <div class="card" id="tournamentForm">
+          <div class="form-grid two">
+            <label class="field span-2">
+              <span class="lbl">Tournament name</span>
+              <input class="inp" id="tourName" type="text" maxlength="80" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="lbl">Stage / Round</span>
+              <input class="inp" id="tourStage" type="text" maxlength="60" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="lbl">Match / Game</span>
+              <input class="inp" id="tourMatch" type="text" maxlength="60" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="lbl">Series format</span>
+              <select class="inp" id="tourBestOf">
+                <option value="1">Best of 1</option>
+                <option value="3">Best of 3</option>
+                <option value="5">Best of 5</option>
+                <option value="7">Best of 7</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="lbl">Date <em>optional</em></span>
+              <input class="inp" id="tourDate" type="date">
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-gold" id="btnSaveTournament" type="button" disabled>Save Tournament Info</button>
+            <button class="btn btn-ghost" id="btnResetTournament" type="button" disabled>Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ DISPLAY SETTINGS ============ -->
+      <section class="section" id="sec-display" data-section="display">
+        <div class="section-head">
+          <div>
+            <h1>Display Settings</h1>
+            <p>Overlay options for the OBS browser sources. Toggles are applied immediately.</p>
+          </div>
+        </div>
+
+        <div class="card" id="displaySettings">
+          <div class="card-title">Show on stream</div>
+          <p class="hint">The overlay only ever renders broadcast information: timer, acting-side arrows, action
+            label, tournament footer and scores. Pausing freezes the timer silently.</p>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Timer</div>
+              <div class="toggle-desc">Countdown digits and the drain bar</div>
+            </div>
+            <label class="switch"><input id="dispShowTimer" type="checkbox" data-display-setting="showTimer"><span
+                class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Timer bar</div>
+              <div class="toggle-desc">The thin progress bar under the digits</div>
+            </div>
+            <label class="switch"><input id="dispShowTimerBar" type="checkbox" data-display-setting="showTimerBar"><span
+                class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Action label</div>
+              <div class="toggle-desc">“BAN” or “PICK 1 OF 2” under the timer, in the acting team’s colour</div>
+            </div>
+            <label class="switch"><input id="dispShowActionLabel" type="checkbox"
+                data-display-setting="showActionLabel"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Tournament footer</div>
+              <div class="toggle-desc">Tournament name, stage and game under the centre panel</div>
+            </div>
+            <label class="switch"><input id="dispShowTournamentBar" type="checkbox"
+                data-display-setting="showTournamentBar"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Pause indicator</div>
+              <div class="toggle-desc">A subtle “PAUSED” mark on stream while the draft is paused (default off)</div>
+            </div>
+            <label class="switch"><input id="dispShowPauseIndicator" type="checkbox"
+                data-display-setting="showPauseIndicator"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Chevrons point to centre</div>
+              <div class="toggle-desc">Mirror the active-side arrows so they point inward instead of toward their team
+              </div>
+            </div>
+            <label class="switch"><input id="dispChevronCenter" type="checkbox"
+                data-display-setting="chevronTowardCenter"><span class="switch-track"></span></label>
+          </div>
+          <div class="card-title">More on-air elements</div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show player names</div>
+              <div class="toggle-desc">Display player names on pick slots and loading screen cards</div>
+            </div>
+            <label class="switch"><input id="dispShowPlayerNames" type="checkbox"
+                data-display-setting="showPlayerNames"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show hero roles</div>
+              <div class="toggle-desc">Show role badges on picked hero slots</div>
+            </div>
+            <label class="switch"><input id="dispShowHeroRoles" type="checkbox"
+                data-display-setting="showHeroRoles"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show team logos</div>
+              <div class="toggle-desc">Display uploaded team logos in the team headers</div>
+            </div>
+            <label class="switch"><input id="dispShowTeamLogos" type="checkbox"
+                data-display-setting="showTeamLogos"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show win scores</div>
+              <div class="toggle-desc">Display the series score in the center panel</div>
+            </div>
+            <label class="switch"><input id="dispShowScores" type="checkbox"
+                data-display-setting="showScores"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Hexagon background</div>
+              <div class="toggle-desc">Show the decorative hexagon pattern behind the overlay</div>
+            </div>
+            <label class="switch"><input id="dispShowHexBg" type="checkbox"
+                data-display-setting="showHexBg"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show draft order panel</div>
+              <div class="toggle-desc">Show the upcoming picks and bans in the center of the display overlay</div>
+            </div>
+            <label class="switch"><input id="dispShowDraftOrder" type="checkbox"
+                data-display-setting="showDraftOrder"><span class="switch-track"></span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">OBS Browser Sources</div>
+          <p class="hint">Add each URL as a Browser Source in OBS at <strong>1920 × 1080</strong>. The pages scale to fit
+            any source size. No custom CSS is required.</p>
+          <div class="url-row">
+            <div class="url-label">Broadcast display overlay</div>
+            <div class="url-input-row">
+              <input class="inp mono" id="displayUrl" type="text" readonly aria-label="Display overlay URL">
+              <button class="btn btn-ghost btn-sm" id="btnCopyDisplay" type="button">Copy</button>
+              <a class="btn btn-gold btn-sm" id="btnOpenDisplay" href="/display" target="_blank" rel="noopener">Open ↗</a>
+            </div>
+          </div>
+          <div class="url-row">
+            <div class="url-label">Loading screen overlay</div>
+            <div class="url-input-row">
+              <input class="inp mono" id="loadingUrl" type="text" readonly aria-label="Loading screen URL">
+              <button class="btn btn-ghost btn-sm" id="btnCopyLoading" type="button">Copy</button>
+              <a class="btn btn-gold btn-sm" id="btnOpenLoading" href="/loading" target="_blank" rel="noopener">Open ↗</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ DATA & BACKUP ============ -->
+      <section class="section" id="sec-data" data-section="data">
+        <div class="section-head">
+          <div>
+            <h1>Data &amp; Backup</h1>
+            <p>Download or restore a complete backup of the draft state, catalog and uploaded images.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Image assets</div>
+          <div class="stat-grid">
+            <div class="stat">
+              <div class="stat-label">Total size</div>
+              <div class="stat-value" id="dataAssetSize">—</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Files</div>
+              <div class="stat-value" id="dataAssetCount">—</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Encoder</div>
+              <div class="stat-value" id="dataEncoder">—</div>
+            </div>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost" id="btnOptimize" type="button">Optimize now</button>
+            <button class="btn btn-ghost btn-sm" id="btnOptimizeDry" type="button">Preview savings</button>
+          </div>
+          <p class="hint" id="optimizeResult">Every image is stored content-addressed as WebP when libwebp is available
+            (JPEG/PNG fallback otherwise).</p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Session Status</div>
+          <div class="stat-grid">
+            <div class="stat">
+              <div class="stat-label">State revision</div>
+              <div class="stat-value" id="dataRevText">—</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Session</div>
+              <div class="stat-value" id="dataSessionText">—</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Heroes</div>
+              <div class="stat-value" id="dataHeroCount">—</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Spells</div>
+              <div class="stat-value" id="dataSpellCount">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-grid">
+          <div class="card">
+            <div class="card-title">Download Backup</div>
+            <p class="hint">Creates a .zip archive containing <code>state.json</code>, <code>heroes.json</code>,
+              <code>spells.json</code> and every uploaded image.</p>
+            <button class="btn btn-gold" id="btnBackup" type="button">⬇ Download Backup (.zip)</button>
+          </div>
+          <div class="card">
+            <div class="card-title">Restore Backup</div>
+            <p class="hint">Replaces all current draft data, teams, catalog, settings and assets with the contents of the
+              archive. Use with care.</p>
+            <div class="restore-row">
+              <input class="inp file-input" id="restoreFile" type="file" accept=".zip,application/zip">
+              <button class="btn btn-danger" id="btnRestore" type="button">Restore Backup</button>
+            </div>
+            <p class="hint">Maximum archive size: 512 MB.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Read-only Endpoints</div>
+          <div class="link-list">
+            <a href="/api/state" target="_blank" rel="noopener">/api/state</a>
+            <a href="/api/heroes" target="_blank" rel="noopener">/api/heroes</a>
+            <a href="/api/spells" target="_blank" rel="noopener">/api/spells</a>
+            <a href="/healthz" target="_blank" rel="noopener">/healthz</a>
+            <a href="/display" target="_blank" rel="noopener">/display</a>
+            <a href="/loading" target="_blank" rel="noopener">/loading</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===== HERO EDITOR MODAL ===== -->
+  <div class="modal-overlay" id="heroModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="heroModalTitle">
+      <div class="modal-head">
+        <h3 id="heroModalTitle">Add Hero</h3>
+        <button class="icon-btn" id="heroModalClose" type="button" aria-label="Close hero editor">✕</button>
+      </div>
+      <div class="modal-body hero-edit">
+        <div class="hero-edit-media">
+          <div class="crop-box">
+            <img id="heroPreviewImg" alt="Hero image preview" hidden>
+            <div class="crop-fb" id="heroPreviewFb">NO IMAGE</div>
+          </div>
+          <label class="field">
+            <span class="lbl">Crop X <span class="crop-val" id="heroCropXVal">50%</span></span>
+            <input id="heroCropX" type="range" min="0" max="100" step="1" value="50">
+          </label>
+          <label class="field">
+            <span class="lbl">Crop Y <span class="crop-val" id="heroCropYVal">50%</span></span>
+            <input id="heroCropY" type="range" min="0" max="100" step="1" value="50">
+          </label>
+          <div class="field">
+            <label class="lbl" for="heroFile">Upload image</label>
+            <input class="inp file-input" id="heroFile" type="file" accept="image/*">
+          </div>
+          <div class="field">
+            <label class="lbl" for="heroImageUrl">or import from image URL</label>
+            <input class="inp" id="heroImageUrl" type="text" autocomplete="off" spellcheck="false"
+              placeholder="Paste an image link (optional)">
+          </div>
+          <div class="hint" id="heroImageHint">The image is downloaded and stored locally by the server.</div>
+        </div>
+        <div class="hero-edit-fields">
+          <label class="field">
+            <span class="lbl">Hero name</span>
+            <input class="inp" id="heroName" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Layla">
+          </label>
+          <div class="form-grid two">
+            <label class="field">
+              <span class="lbl">Primary role</span>
+              <select class="inp" id="heroRole">
+                <option value="Fighter">Fighter</option>
+                <option value="Mage">Mage</option>
+                <option value="Marksman">Marksman</option>
+                <option value="Assassin">Assassin</option>
+                <option value="Tank">Tank</option>
+                <option value="Support">Support</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="lbl">Secondary role <em>optional</em></span>
+              <select class="inp" id="heroRole2">
+                <option value="">None</option>
+                <option value="Fighter">Fighter</option>
+                <option value="Mage">Mage</option>
+                <option value="Marksman">Marksman</option>
+                <option value="Assassin">Assassin</option>
+                <option value="Tank">Tank</option>
+                <option value="Support">Support</option>
+              </select>
+            </label>
+          </div>
+          <label class="field narrow">
+            <span class="lbl">Tier</span>
+            <select class="inp" id="heroTier">
+              <option value="S">S Tier</option>
+              <option value="A">A Tier</option>
+              <option value="B">B Tier</option>
+              <option value="C">C Tier</option>
+            </select>
+          </label>
+          <div class="field">
+            <span class="lbl">Lanes <em>optional</em></span>
+            <div class="checks" id="heroLanes">
+              <label class="check"><input type="checkbox" value="EXP"><span>EXP</span></label>
+              <label class="check"><input type="checkbox" value="Jungle"><span>Jungle</span></label>
+              <label class="check"><input type="checkbox" value="Mid"><span>Mid</span></label>
+              <label class="check"><input type="checkbox" value="Gold"><span>Gold</span></label>
+              <label class="check"><input type="checkbox" value="Roam"><span>Roam</span></label>
+            </div>
+          </div>
+          <div class="hint needs-tier-hint" id="heroTierHint" hidden>Needs tier — this hero was imported with the
+            default B tier. Pick a tier to clear the marker.</div>
+          <div class="hero-info-panel" id="heroInfoPanel" hidden>
+            <div class="hero-info-title">SOURCE INFO <span class="muted small">read-only</span></div>
+            <div class="hero-info-body" id="heroInfoBody"></div>
+          </div>
+          <div class="form-error" id="heroFormError" hidden></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-gold" id="heroSaveBtn" type="button">Save Hero</button>
+        <button class="btn btn-ghost" id="heroCancelBtn" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== SPELL EDITOR MODAL ===== -->
+  <div class="modal-overlay" id="spellModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="spellModalTitle">
+      <div class="modal-head">
+        <h3 id="spellModalTitle">Add Spell</h3>
+        <button class="icon-btn" id="spellModalClose" type="button" aria-label="Close spell editor">✕</button>
+      </div>
+      <div class="modal-body spell-edit">
+        <div class="spell-preview-row">
+          <div class="spell-preview">
+            <img id="spellPreviewImg" alt="Spell image preview" hidden>
+            <div class="spell-preview-fb" id="spellPreviewFb">?</div>
+          </div>
+          <label class="field grow">
+            <span class="lbl">Spell name</span>
+            <input class="inp" id="spellName" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Execute">
+          </label>
+        </div>
+        <div class="field">
+          <label class="lbl" for="spellFile">Upload image</label>
+          <input class="inp file-input" id="spellFile" type="file" accept="image/*">
+        </div>
+        <div class="field">
+          <label class="lbl" for="spellImageUrl">or import from image URL</label>
+          <input class="inp" id="spellImageUrl" type="text" autocomplete="off" spellcheck="false"
+            placeholder="Paste an image link (optional)">
+        </div>
+        <div class="hint" id="spellFileHint">The image is downloaded and stored locally by the server.</div>
+        <div class="form-error" id="spellFormError" hidden></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-gold" id="spellSaveBtn" type="button">Save Spell</button>
+        <button class="btn btn-ghost" id="spellCancelBtn" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== LOCK CONFIRM DIALOG ===== -->
+  <div class="modal-overlay lock-overlay" id="lockModal" hidden>
+    <div class="modal lock-modal" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+      <div class="lock-head">
+        <div class="lock-head-title">
+          <div class="lock-kicker">CONFIRM LOCK</div>
+          <h3 id="lockTitle">BLUE · PICK 1 of 1</h3>
+        </div>
+        <div class="lock-live" id="lockLive" title="Turn countdown keeps running while this dialog is open">
+          <span class="lock-live-dot"></span>
+          <span class="lock-live-label">LIVE</span>
+          <span class="lock-clock" id="lockClock">--</span>
+        </div>
+      </div>
+      <div class="lock-body">
+        <div class="lock-left">
+          <div class="lock-portrait" id="lockPortrait">
+            <div class="lock-portrait-fb" id="lockPortraitFb">HERO</div>
+          </div>
+          <div class="lock-hero-name" id="lockHeroName">—</div>
+          <div class="lock-roles" id="lockRoles"></div>
+        </div>
+        <div class="lock-right">
+          <div class="lock-field" id="lockHeroField">
+            <label class="lock-lbl" for="lockHeroSearch">HERO</label>
+            <div class="combo">
+              <input class="inp combo-input" id="lockHeroSearch" type="text" autocomplete="off" spellcheck="false"
+                placeholder="Search hero…" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                aria-controls="lockHeroList">
+              <div class="combo-list" id="lockHeroList" role="listbox" aria-label="Heroes" hidden></div>
+            </div>
+          </div>
+
+          <div class="lock-field" id="lockPlayerField">
+            <label class="lock-lbl" for="lockPlayer">PLAYER</label>
+            <select class="inp lock-player-select" id="lockPlayer" aria-label="Player for this pick"></select>
+            <div class="lock-player-card" id="lockPlayerCard">
+              <div class="lock-player-photo" id="lockPlayerPhoto"></div>
+              <div class="lock-player-meta">
+                <div class="lock-player-name" id="lockPlayerName">—</div>
+                <div class="lock-player-role" id="lockPlayerRole">—</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="lock-field">
+            <span class="lock-lbl">ORDER</span>
+            <div class="lock-order" id="lockOrder" role="group" aria-label="Order within the side's picks or bans"></div>
+          </div>
+
+          <div class="lock-field" id="lockSpellField">
+            <span class="lock-lbl">BATTLE SPELL</span>
+            <div class="lock-spells" id="lockSpells" role="group" aria-label="Battle spell"></div>
+          </div>
+
+          <div class="lock-error" id="lockError" role="alert" hidden></div>
+        </div>
+      </div>
+      <div class="lock-foot">
+        <button class="btn btn-ghost lock-btn" id="lockCancelBtn" type="button">Cancel <span class="key-hint">Esc</span></button>
+        <button class="btn btn-gold lock-btn" id="lockConfirmBtn" type="button">Confirm <span class="key-hint">Enter</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== CONFIRM DIALOG ===== -->
+  <div class="modal-overlay" id="confirmModal" hidden>
+    <div class="modal modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle"
+      aria-describedby="confirmMessage">
+      <div class="modal-head">
+        <h3 id="confirmTitle">Confirm</h3>
+        <button class="icon-btn" id="confirmClose" type="button" aria-label="Close dialog">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-msg" id="confirmMessage"></p>
+        <div class="confirm-options" id="confirmOptions" hidden>
+          <label class="check"><input id="optMoveScores" type="checkbox" checked><span>Move scores with the teams</span></label>
+          <label class="check"><input id="optMovePlayers" type="checkbox" checked><span>Move players and photos with the
+              teams</span></label>
+        </div>
+        <div class="confirm-options" id="nextGameOptions" hidden>
+          <span class="lbl">Who won?</span>
+          <div class="seg" id="nextWinner" role="group" aria-label="Game winner">
+            <button class="seg-btn" type="button" data-winner="blue">Blue</button>
+            <button class="seg-btn" type="button" data-winner="red">Red</button>
+            <button class="seg-btn" type="button" data-winner="none">No result</button>
+          </div>
+          <label class="check"><input id="optSwapSides" type="checkbox" checked><span>Swap sides</span></label>
+          <label class="check"><input id="optIncrementGame" type="checkbox" checked><span>Increment game number</span></label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-gold" id="confirmOkBtn" type="button">Confirm</button>
+        <button class="btn btn-ghost" id="confirmCancelBtn" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ===== SYNC HEROES MODAL ===== -->
+  <div class="modal-overlay" id="syncModal" hidden>
+    <div class="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+      <div class="lock-head">
+        <div class="lock-head-title">
+          <div class="lock-kicker">HERO IMPORT</div>
+          <h3 id="syncTitle">Sync Heroes</h3>
+        </div>
+        <div class="lock-live" id="syncLive" hidden>
+          <span class="lock-live-dot"></span>
+          <span class="lock-live-label" id="syncStage">CHECKING</span>
+        </div>
+      </div>
+      <div class="modal-body sync-body">
+        <div class="sync-controls">
+          <label class="field">
+            <span class="lbl">Source</span>
+            <select class="inp" id="syncSource">
+              <option value="official">Official (mobilelegends.com)</option>
+              <option value="fandom">Fandom wiki (fallback)</option>
+            </select>
+          </label>
+          <button class="btn btn-gold" id="btnHeroCheck" type="button">Check for updates</button>
+          <label class="check"><input id="syncOverwrite" type="checkbox"><span>Overwrite my edits</span></label>
+          <label class="check"><input id="syncFetchImages" type="checkbox" checked><span>Download images</span></label>
+        </div>
+        <p class="hint" id="syncNotice">The check only compares metadata; images are downloaded only for the heroes you
+          import.</p>
+        <div class="progress" id="syncProgress" hidden>
+          <div class="progress-bar"><span id="syncProgressFill"></span></div>
+          <span class="progress-text" id="syncProgressText">Checking…</span>
+        </div>
+        <div class="sync-tabs" id="syncTabs" role="tablist" hidden>
+          <button class="sync-tab" type="button" data-tab="new">New <b id="syncCountNew">0</b></button>
+          <button class="sync-tab" type="button" data-tab="updated">Updated <b id="syncCountUpdated">0</b></button>
+          <button class="sync-tab" type="button" data-tab="unchanged">Unchanged <b id="syncCountUnchanged">0</b></button>
+          <button class="sync-tab" type="button" data-tab="local">Local-only <b id="syncCountLocal">0</b></button>
+        </div>
+        <div class="sync-list" id="syncList"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-gold" id="btnHeroImport" type="button" disabled>Import selected</button>
+        <button class="btn btn-ghost" id="btnSyncClose" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== TOASTS ===== -->
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+  <script src="/static/store.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+
+</html>

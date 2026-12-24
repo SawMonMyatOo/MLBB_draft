@@ -1,0 +1,612 @@
+package draft
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+const (
+	StatusIdle    = "idle"
+	StatusRunning = "running"
+	StatusPaused  = "paused"
+	StatusDone    = "done"
+)
+
+const (
+	SideBlue = "blue"
+	SideRed  = "red"
+	SideBoth = "both"
+)
+
+const (
+	ActionBan  = "ban"
+	ActionPick = "pick"
+	ActionSwap = "swap"
+)
+
+// History kinds. Every mutation that can be undone gets one.
+const (
+	KindDraft   = "draft"
+	KindSkip    = "skip"
+	KindSwap    = "swap"
+	KindSwapEnd = "swapend"
+)
+
+// Hero is catalog data, not part of the live state broadcast.
+//
+// Two image variants are kept: Avatar (small square icon for the admin grid,
+// ban slots and the lock dialog) and Portrait (large art for pick slots and
+// the loading screen). Both honor CropX/CropY via CSS object-position. Img is
+// the legacy single image and always mirrors Avatar when empty.
+type Hero struct {
+	ID       int      `json:"id"`
+	LegacyID string   `json:"legacyId,omitempty"`
+	Name     string   `json:"name"`
+	Role     string   `json:"role"`
+	Role2    string   `json:"role2,omitempty"`
+	Lanes    []string `json:"lanes,omitempty"`
+	Tier     string   `json:"tier"`
+	Avatar   string   `json:"avatar,omitempty"`
+	Portrait string   `json:"portrait,omitempty"`
+	// Img is kept for older clients and for the admin editor; it is
+	// normalized to Avatar on load and by validateHero.
+	Img   string  `json:"img"`
+	CropX float64 `json:"cropX"`
+	CropY float64 `json:"cropY"`
+	// Info carries source extras (specialties, relations, difficulty…)
+	// shown read-only on the hero editor.
+	Info map[string]any `json:"info,omitempty"`
+	// Edited lists fields the admin changed by hand ("role", "role2",
+	// "lanes", "tier", "crop", "img", "avatar", "portrait", "name"). Hero
+	// sync never overwrites them unless "overwrite my edits" is ticked.
+	Edited []string `json:"edited,omitempty"`
+	// NeedsTier marks a hero imported with the default tier until the
+	// admin picks one.
+	NeedsTier bool `json:"needsTier,omitempty"`
+	// RemoteID is the id used by the hero source ("official:133" or
+	// "fandom:Miya"), so re-syncs match heroes even after a rename.
+	RemoteID string `json:"remoteId,omitempty"`
+}
+
+// HeroDisplayImage is the portrait when present, else the avatar, else Img.
+func (h Hero) HeroDisplayImage() string {
+	if h.Portrait != "" {
+		return h.Portrait
+	}
+	return h.ThumbImage()
+}
+
+// ImageURL resolves a catalog image reference to a loadable path: seed
+// references ("heroes/Miya.png") become "/seed/heroes/Miya.png".
+func ImageURL(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "/") || strings.Contains(ref, "://") || strings.HasPrefix(ref, "data:") {
+		return ref
+	}
+	return "/" + ref
+}
+
+// HeroThumbImage is the small square icon used where portraits do not fit.
+func (h Hero) ThumbImage() string {
+	if h.Avatar != "" {
+		return h.Avatar
+	}
+	return h.Img
+}
+
+// IsEdited reports whether field was changed by hand.
+func (h Hero) IsEdited(field string) bool {
+	for _, f := range h.Edited {
+		if f == field {
+			return true
+		}
+	}
+	return false
+}
+
+type Spell struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Img  string `json:"img"`
+}
+
+type Player struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+	Img  string `json:"img,omitempty"`
+	// Spell is only the pre-fill default used by the lock dialog. The spell a
+	// player actually took in a game lives on the pick's Lock record.
+	Spell string `json:"spell,omitempty"`
+}
+
+type Team struct {
+	Name    string    `json:"name"`
+	Code    string    `json:"code"`
+	Logo    string    `json:"logo,omitempty"`
+	Score   int       `json:"score"`
+	Players [5]Player `json:"players"`
+}
+
+// Step is one expanded ban/pick/swap slot.
+type Step struct {
+	Side   string `json:"side"`
+	Action string `json:"action"`
+}
+
+// Turn is a run of consecutive steps with the same Side and Action. A swap is
+// always its own turn with side "both". TimerSec overrides the action timer
+// for this turn only (the duration is for the whole turn, not per slot).
+type Turn struct {
+	Side     string `json:"side"`
+	Action   string `json:"action"`
+	Count    int    `json:"count"`
+	TimerSec *int   `json:"timerSec,omitempty"`
+}
+
+// Lock is one ban or pick record. Slot is the 1-based index within the side's
+// slots for that action. PlayerIndex is 0-based for picks and -1 for bans or
+// skipped picks. SpellID is the chosen battle spell for picks ("" = none).
+type Lock struct {
+	HeroID      int    `json:"heroId"`
+	Slot        int    `json:"slot"`
+	PlayerIndex int    `json:"playerIndex"`
+	SpellID     string `json:"spellId"`
+	Skipped     bool   `json:"skipped,omitempty"`
+}
+
+// HistoryEntry is enough to reverse every engine mutation.
+type HistoryEntry struct {
+	Kind   string `json:"kind"`
+	Side   string `json:"side,omitempty"`
+	Action string `json:"action,omitempty"`
+	HeroID int    `json:"heroId,omitempty"`
+	Slot   int    `json:"slot,omitempty"`
+	Index  int    `json:"index,omitempty"` // legacy slot index (0-based)
+	I      int    `json:"i,omitempty"`
+	J      int    `json:"j,omitempty"`
+	Step   int    `json:"step"`
+}
+
+// TimerState is server-authoritative. Clients count down locally from
+// EndsAtUnixMs after correcting for ServerNowMs; ticks are never broadcast.
+// One timer covers an entire turn.
+type TimerState struct {
+	Phase        string `json:"phase"`
+	DurationMs   int64  `json:"durationMs"`
+	EndsAtUnixMs int64  `json:"endsAtUnixMs,omitempty"`
+	RemainingMs  int64  `json:"remainingMs,omitempty"`
+	ServerNowMs  int64  `json:"serverNowMs"`
+}
+
+type Draft struct {
+	Status  string            `json:"status"`
+	Step    int               `json:"step"`
+	Bans    map[string][]Lock `json:"bans"`
+	Picks   map[string][]Lock `json:"picks"`
+	History []HistoryEntry    `json:"history"`
+	Timer   TimerState        `json:"timer"`
+	// OT is a per-side reserve of extra milliseconds, consumed once the
+	// main turn timer reaches zero.
+	OT map[string]int64 `json:"ot,omitempty"`
+
+	// Derived turn position, recomputed by the engine on every change and
+	// sent to clients so every view agrees on the active turn.
+	TurnIndex   int `json:"turnIndex"`
+	TurnCount   int `json:"turnCount"`
+	SlotInTurn  int `json:"slotInTurn"`
+	SlotsInTurn int `json:"slotsInTurn"`
+}
+
+type Settings struct {
+	BanTimer        int    `json:"banTimer"`
+	PickTimer       int    `json:"pickTimer"`
+	SwapTimer       int    `json:"swapTimer"`
+	PrepTimer       int    `json:"prepTimer"`
+	OvertimeTimer   int    `json:"overtimeTimer"`
+	AutoAdvance     bool   `json:"autoAdvance"`
+	SoundAlerts     bool   `json:"soundAlerts"`
+	WarnAt10        bool   `json:"warnAt10"`
+	CritAt5         bool   `json:"critAt5"`
+	OnTimeout       string `json:"onTimeout"`
+	ShowPlayerNames bool   `json:"showPlayerNames"`
+	ShowHeroRoles   bool   `json:"showHeroRoles"`
+	ShowTeamLogos   bool   `json:"showTeamLogos"`
+	ShowScores      bool   `json:"showScores"`
+	ShowHexBg       bool   `json:"showHexBg"`
+	ShowDraftOrder  bool   `json:"showDraftOrder"`
+	HeroSortOrder   string `json:"heroSortOrder"`
+	// "Show on stream" group. Pointer-free bools default to true in
+	// normalizeSettings (they were introduced after the first state file).
+	ShowTimer         bool `json:"showTimer"`
+	ShowActionLabel   bool `json:"showActionLabel"`
+	ShowTournamentBar bool `json:"showTournamentBar"`
+	// ShowPauseIndicator is the one deliberate status mark allowed on
+	// stream, and it is off by default.
+	ShowPauseIndicator bool `json:"showPauseIndicator"`
+}
+
+type Tournament struct {
+	Name   string `json:"name"`
+	Stage  string `json:"stage"`
+	Match  string `json:"match"`
+	BestOf int    `json:"bestOf"`
+	Date   string `json:"date,omitempty"`
+}
+
+type State struct {
+	Revision   int64      `json:"revision"`
+	Sequence   []Turn     `json:"sequence"`
+	Blue       Team       `json:"blue"`
+	Red        Team       `json:"red"`
+	Draft      Draft      `json:"draft"`
+	Settings   Settings   `json:"settings"`
+	Tournament Tournament `json:"tournament"`
+	UpdatedAt  int64      `json:"updatedAt"`
+}
+
+func (s State) Clone() State {
+	c := s
+	c.Sequence = cloneTurns(s.Sequence)
+	c.Draft.Bans = cloneLocks(s.Draft.Bans)
+	c.Draft.Picks = cloneLocks(s.Draft.Picks)
+	c.Draft.History = append([]HistoryEntry(nil), s.Draft.History...)
+	if s.Draft.OT != nil {
+		c.Draft.OT = make(map[string]int64, len(s.Draft.OT))
+		for k, v := range s.Draft.OT {
+			c.Draft.OT[k] = v
+		}
+	}
+	return c
+}
+
+func cloneTurns(in []Turn) []Turn {
+	out := make([]Turn, len(in))
+	for i, t := range in {
+		out[i] = t
+		if t.TimerSec != nil {
+			v := *t.TimerSec
+			out[i].TimerSec = &v
+		}
+	}
+	return out
+}
+
+func cloneLocks(in map[string][]Lock) map[string][]Lock {
+	out := make(map[string][]Lock, len(in))
+	for k, v := range in {
+		// Keep an empty non-nil slice so JSON always emits [] rather than null.
+		out[k] = append(make([]Lock, 0, len(v)), v...)
+	}
+	return out
+}
+
+// StepLabel is used for overlay toasts.
+func StepLabel(s Step) string {
+	if s.Action == ActionSwap || s.Side == SideBoth {
+		return "SWAP PHASE"
+	}
+	return strings.ToUpper(s.Side) + " SIDE – " + strings.ToUpper(s.Action)
+}
+
+// TurnLabel describes a turn, e.g. "RED SIDE – PICK" or "SWAP PHASE".
+func TurnLabel(t Turn) string {
+	if t.Action == ActionSwap || t.Side == SideBoth {
+		return "SWAP PHASE"
+	}
+	return strings.ToUpper(t.Side) + " SIDE – " + strings.ToUpper(t.Action)
+}
+
+// TurnBanner is the overlay banner for the step at the given flat index. For
+// multi-slot turns it includes the slot position ("PICK 1 OF 2").
+func TurnBanner(turns []Turn, step int) string {
+	ex := ExpandTurns(turns)
+	if step < 0 || step >= len(ex.Steps) {
+		return ""
+	}
+	ti := ex.TurnOf[step]
+	t := turns[ti]
+	if t.Action == ActionSwap || t.Side == SideBoth {
+		return "SWAP PHASE"
+	}
+	label := TurnLabel(t)
+	if t.Count > 1 {
+		label += " " + itoa(ex.InTurn[step]+1) + " OF " + itoa(t.Count)
+	}
+	return label
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// RecomputeDerived refreshes the turn position fields on the draft. The
+// engine calls this on every mutation/load so all views agree.
+func (d *Draft) RecomputeDerived(turns []Turn) {
+	ex := ExpandTurns(turns)
+	d.TurnCount = len(turns)
+	switch {
+	case d.Step < 0:
+		d.TurnIndex = -1
+		d.SlotInTurn = 0
+		d.SlotsInTurn = 0
+	case d.Step >= len(ex.Steps):
+		d.TurnIndex = d.TurnCount
+		d.SlotInTurn = 0
+		d.SlotsInTurn = 0
+	default:
+		ti := ex.TurnOf[d.Step]
+		d.TurnIndex = ti
+		d.SlotInTurn = ex.InTurn[d.Step]
+		d.SlotsInTurn = turns[ti].Count
+	}
+}
+
+// --- Legacy state migration -------------------------------------------------
+
+// UnmarshalJSON accepts both the current turn/lock schema and the legacy
+// flat-step/slot-array schema. Legacy flat sequences are merged into turns,
+// and legacy per-side slot arrays become Lock records with 1-based slots.
+func (s *State) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Revision   int64           `json:"revision"`
+		Sequence   json.RawMessage `json:"sequence"`
+		Blue       Team            `json:"blue"`
+		Red        Team            `json:"red"`
+		Draft      json.RawMessage `json:"draft"`
+		Settings   json.RawMessage `json:"settings"`
+		Tournament Tournament      `json:"tournament"`
+		UpdatedAt  int64           `json:"updatedAt"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	s.Revision = raw.Revision
+	s.Blue = raw.Blue
+	s.Red = raw.Red
+	s.Tournament = raw.Tournament
+	s.UpdatedAt = raw.UpdatedAt
+	applySettingsRaw(s, raw.Settings)
+
+	if len(raw.Sequence) > 0 && string(raw.Sequence) != "null" {
+		turns, err := decodeSequence(raw.Sequence)
+		if err != nil {
+			return err
+		}
+		s.Sequence = turns
+	}
+	if len(raw.Draft) > 0 && string(raw.Draft) != "null" {
+		d, err := decodeDraft(raw.Draft, s.Blue, s.Red)
+		if err != nil {
+			return err
+		}
+		s.Draft = d
+	}
+	return nil
+}
+
+// onStreamKeys are the on-stream toggles that default to ON. They are plain
+// bools in Settings, so a settings object from before they existed would
+// decode them as false; we only trust a key that is present in the JSON.
+var onStreamKeys = map[string]bool{
+	"showTimer": true, "showActionLabel": true, "showTournamentBar": true, "showScores": true,
+}
+
+func applySettingsRaw(s *State, raw json.RawMessage) {
+	var probe map[string]json.RawMessage
+	present := map[string]bool{}
+	if len(raw) > 0 && json.Unmarshal(raw, &probe) == nil {
+		for k := range probe {
+			present[k] = true
+		}
+	}
+	var st Settings
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &st)
+	}
+	s.Settings = st
+	defaults := DefaultSettings()
+	for k := range onStreamKeys {
+		if present[k] {
+			continue
+		}
+		switch k {
+		case "showTimer":
+			s.Settings.ShowTimer = defaults.ShowTimer
+		case "showActionLabel":
+			s.Settings.ShowActionLabel = defaults.ShowActionLabel
+		case "showTournamentBar":
+			s.Settings.ShowTournamentBar = defaults.ShowTournamentBar
+		case "showScores":
+			s.Settings.ShowScores = defaults.ShowScores
+		}
+	}
+}
+
+func decodeSequence(raw json.RawMessage) ([]Turn, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return nil, nil
+	}
+	hasCount := false
+	for _, it := range items {
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal(it, &probe); err != nil {
+			return nil, err
+		}
+		if _, ok := probe["count"]; ok {
+			hasCount = true
+			break
+		}
+	}
+	if hasCount {
+		out := make([]Turn, 0, len(items))
+		for _, it := range items {
+			var t Turn
+			if err := json.Unmarshal(it, &t); err != nil {
+				return nil, err
+			}
+			if t.Count <= 0 {
+				t.Count = 1
+			}
+			out = append(out, t)
+		}
+		return out, nil
+	}
+	steps := make([]Step, 0, len(items))
+	for _, it := range items {
+		var st Step
+		if err := json.Unmarshal(it, &st); err != nil {
+			return nil, err
+		}
+		steps = append(steps, st)
+	}
+	return TurnsFromSteps(steps), nil
+}
+
+type draftWire struct {
+	Status  string           `json:"status"`
+	Step    int              `json:"step"`
+	Bans    json.RawMessage  `json:"bans"`
+	Picks   json.RawMessage  `json:"picks"`
+	History json.RawMessage  `json:"history"`
+	Timer   TimerState       `json:"timer"`
+	OT      map[string]int64 `json:"ot"`
+
+	TurnIndex   int `json:"turnIndex"`
+	TurnCount   int `json:"turnCount"`
+	SlotInTurn  int `json:"slotInTurn"`
+	SlotsInTurn int `json:"slotsInTurn"`
+}
+
+func decodeDraft(raw json.RawMessage, blue, red Team) (Draft, error) {
+	var w draftWire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return Draft{}, err
+	}
+	d := Draft{
+		Status:      w.Status,
+		Step:        w.Step,
+		Bans:        map[string][]Lock{SideBlue: {}, SideRed: {}},
+		Picks:       map[string][]Lock{SideBlue: {}, SideRed: {}},
+		History:     []HistoryEntry{},
+		Timer:       w.Timer,
+		OT:          w.OT,
+		TurnIndex:   w.TurnIndex,
+		TurnCount:   w.TurnCount,
+		SlotInTurn:  w.SlotInTurn,
+		SlotsInTurn: w.SlotsInTurn,
+	}
+	teams := map[string]Team{SideBlue: blue, SideRed: red}
+	for _, side := range []string{SideBlue, SideRed} {
+		bans, err := decodeLocks(w.Bans, side, ActionBan, teams[side])
+		if err != nil {
+			return Draft{}, err
+		}
+		picks, err := decodeLocks(w.Picks, side, ActionPick, teams[side])
+		if err != nil {
+			return Draft{}, err
+		}
+		d.Bans[side] = bans
+		d.Picks[side] = picks
+	}
+	if len(w.History) > 0 && string(w.History) != "null" {
+		if err := json.Unmarshal(w.History, &d.History); err != nil {
+			return Draft{}, err
+		}
+		for i := range d.History {
+			h := &d.History[i]
+			if h.Kind == KindDraft || h.Kind == KindSkip {
+				if h.Slot <= 0 {
+					h.Slot = h.Index + 1
+				}
+			}
+		}
+	}
+	if d.History == nil {
+		d.History = []HistoryEntry{}
+	}
+	return d, nil
+}
+
+// decodeLocks accepts either the legacy per-side array of slots (indexed
+// 0-based, no slot field) or the current array of Lock records.
+func decodeLocks(raw json.RawMessage, side, action string, team Team) ([]Lock, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return []Lock{}, nil
+	}
+	var bySide map[string][]json.RawMessage
+	if err := json.Unmarshal(raw, &bySide); err != nil {
+		return nil, err
+	}
+	items := bySide[side]
+	if items == nil {
+		return []Lock{}, nil
+	}
+	isNew := false
+	for _, it := range items {
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal(it, &probe); err != nil {
+			return nil, err
+		}
+		if _, ok := probe["slot"]; ok {
+			isNew = true
+			break
+		}
+	}
+	out := make([]Lock, 0, len(items))
+	if isNew {
+		for _, it := range items {
+			var l Lock
+			if err := json.Unmarshal(it, &l); err != nil {
+				return nil, err
+			}
+			out = append(out, l)
+		}
+		return out, nil
+	}
+	// Legacy: array index i is slot i+1. For picks the player index is i and
+	// the spell defaults to that player's pre-filled battle spell.
+	for i, it := range items {
+		var ls struct {
+			HeroID  int  `json:"heroId"`
+			Skipped bool `json:"skipped"`
+		}
+		if err := json.Unmarshal(it, &ls); err != nil {
+			return nil, err
+		}
+		if i >= 5 {
+			break
+		}
+		if ls.HeroID == 0 && !ls.Skipped {
+			continue // old swap padding
+		}
+		l := Lock{HeroID: ls.HeroID, Slot: i + 1, PlayerIndex: -1, Skipped: ls.Skipped}
+		if action == ActionPick && !ls.Skipped {
+			l.PlayerIndex = i
+			l.SpellID = team.Players[i].Spell
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}

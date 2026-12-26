@@ -48,6 +48,13 @@ type Hero struct {
 	Tier     string   `json:"tier"`
 	Avatar   string   `json:"avatar,omitempty"`
 	Portrait string   `json:"portrait,omitempty"`
+	// PortraitKind records how the portrait was produced: "art" (full art),
+	// "icon-fallback" (no art yet, overlays fall back to the avatar) or
+	// "manual" (uploaded/assigned by the operator; never overwritten by
+	// automatic portrait fetches).
+	PortraitKind string `json:"portraitKind,omitempty"`
+	// PortraitMissing is true when no portrait art exists yet.
+	PortraitMissing bool `json:"portraitMissing,omitempty"`
 	// Img is kept for older clients and for the admin editor; it is
 	// normalized to Avatar on load and by validateHero.
 	Img   string  `json:"img"`
@@ -67,6 +74,13 @@ type Hero struct {
 	// "fandom:Miya"), so re-syncs match heroes even after a rename.
 	RemoteID string `json:"remoteId,omitempty"`
 }
+
+// Portrait kind constants.
+const (
+	PortraitKindArt          = "art"
+	PortraitKindIconFallback = "icon-fallback"
+	PortraitKindManual       = "manual"
+)
 
 // HeroDisplayImage is the portrait when present, else the avatar, else Img.
 func (h Hero) HeroDisplayImage() string {
@@ -230,6 +244,13 @@ type Settings struct {
 	// ShowPauseIndicator is the one deliberate status mark allowed on
 	// stream, and it is off by default.
 	ShowPauseIndicator bool `json:"showPauseIndicator"`
+	// Sixth follow-up settings.
+	ShowHeroBadge             bool `json:"showHeroBadge"`
+	HeadsDefaultVisible       bool `json:"headsDefaultVisible"`
+	KeepLineupOrder           bool `json:"keepLineupOrder"`
+	ResetRoleChipAfterLock    bool `json:"resetRoleChipAfterLock"`
+	AutoHideHeadsSec          int  `json:"autoHideHeadsSec"`
+	AutoShowHeadsOnGameChange bool `json:"autoShowHeadsOnGameChange"`
 }
 
 type Tournament struct {
@@ -270,6 +291,29 @@ func (t *Tournament) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// Lineup stores one team's player-head row order for one game. Order lists
+// player indexes (0..4) from top to bottom. Mode is "draft", "player", "lane",
+// "custom" or "heroes" (the latter derived from the picked hero ids).
+type Lineup struct {
+	TeamID string `json:"teamId"`
+	GameNo int    `json:"gameNo"`
+	Mode   string `json:"mode"`
+	Order  [5]int `json:"order"`
+	Heroes [5]int `json:"heroes,omitempty"`
+}
+
+// TeamID is the stable team identity used by lineups. The team code is
+// preferred because it survives a side swap (the Team object moves as a unit).
+func TeamID(t Team) string {
+	if c := strings.TrimSpace(t.Code); c != "" {
+		return c
+	}
+	if n := strings.TrimSpace(t.Name); n != "" {
+		return n
+	}
+	return "team"
+}
+
 type State struct {
 	Revision   int64      `json:"revision"`
 	Sequence   []Turn     `json:"sequence"`
@@ -278,6 +322,7 @@ type State struct {
 	Draft      Draft      `json:"draft"`
 	Settings   Settings   `json:"settings"`
 	Tournament Tournament `json:"tournament"`
+	Lineups    []Lineup   `json:"lineups,omitempty"`
 	UpdatedAt  int64      `json:"updatedAt"`
 }
 
@@ -287,6 +332,7 @@ func (s State) Clone() State {
 	c.Draft.Bans = cloneLocks(s.Draft.Bans)
 	c.Draft.Picks = cloneLocks(s.Draft.Picks)
 	c.Draft.History = append([]HistoryEntry(nil), s.Draft.History...)
+	c.Lineups = append([]Lineup(nil), s.Lineups...)
 	if s.Draft.OT != nil {
 		c.Draft.OT = make(map[string]int64, len(s.Draft.OT))
 		for k, v := range s.Draft.OT {
@@ -410,6 +456,7 @@ func (s *State) UnmarshalJSON(b []byte) error {
 		Draft      json.RawMessage `json:"draft"`
 		Settings   json.RawMessage `json:"settings"`
 		Tournament Tournament      `json:"tournament"`
+		Lineups    []Lineup        `json:"lineups"`
 		UpdatedAt  int64           `json:"updatedAt"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -419,6 +466,7 @@ func (s *State) UnmarshalJSON(b []byte) error {
 	s.Blue = raw.Blue
 	s.Red = raw.Red
 	s.Tournament = raw.Tournament
+	s.Lineups = raw.Lineups
 	s.UpdatedAt = raw.UpdatedAt
 	applySettingsRaw(s, raw.Settings)
 

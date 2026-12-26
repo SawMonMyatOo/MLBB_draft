@@ -55,6 +55,9 @@ type RemoteHero struct {
 	// Either may be empty.
 	AvatarURL   string
 	PortraitURL string
+	// PortraitCandidates lists every official art field URL in ranked order
+	// (the first is PortraitURL). Used by the portrait fetch fallback chain.
+	PortraitCandidates []string
 	// Extra holds unknown source fields for read-only display.
 	Extra map[string]any
 }
@@ -150,7 +153,7 @@ func (o *Official) Configured() bool {
 
 // OfficialListBody is the list payload the site sends (fields are requested
 // explicitly because the API ignores unknown names).
-const OfficialListBody = `{"pageSize":200,"pageIndex":1,"filters":[],"sorts":[{"data":{"field":"hero_id","order":"desc"},"type":"sequence"}],"fields":["id","hero_id","hero.data.name","hero.data.smallmap","hero.data.sortid","hero.data.roadsort","hero.data.cover","hero.data.large_map","hero.data.splash"],"object":[]}`
+const OfficialListBody = `{"pageSize":200,"pageIndex":1,"filters":[],"sorts":[{"data":{"field":"hero_id","order":"desc"},"type":"sequence"}],"fields":["id","hero_id","hero.data","hero.data.name","hero.data.smallmap","hero.data.sortid","hero.data.roadsort"],"object":[]}`
 
 func (o *Official) List(ctx context.Context) ([]RemoteHero, error) {
 	if !o.Configured() {
@@ -220,14 +223,31 @@ func ParseOfficial(raw []byte) ([]RemoteHero, error) {
 			h.ID = "official:name:" + strings.ToLower(h.Name)
 		}
 		h.AvatarURL = normalizeImageURL(rawString(hero["smallmap"]))
-		for _, key := range []string{"cover", "large_map", "splash", "pic", "bigmap"} {
-			if v := normalizeImageURL(rawString(hero[key])); v != "" {
-				h.PortraitURL = v
-				break
-			}
+		// Discover image fields dynamically instead of hard-coding a single
+		// portrait key. MLBB_PORTRAIT_FIELDS overrides the priority order.
+		fieldNames := make([]string, 0, len(hero))
+		for k := range hero {
+			fieldNames = append(fieldNames, k)
 		}
-		if h.PortraitURL == "" {
-			h.PortraitURL = h.AvatarURL
+		seenURL := map[string]bool{}
+		for _, key := range RankImageFields(fieldNames) {
+			rawVal := strings.TrimSpace(rawString(hero[key]))
+			if !looksLikeImageValue(rawVal) {
+				continue
+			}
+			v := normalizeImageURL(rawVal)
+			if v == "" || v == h.AvatarURL || seenURL[v] {
+				continue
+			}
+			seenURL[v] = true
+			if h.PortraitURL == "" {
+				h.PortraitURL = v
+				if h.Extra == nil {
+					h.Extra = map[string]any{}
+				}
+				h.Extra["portraitField"] = key
+			}
+			h.PortraitCandidates = append(h.PortraitCandidates, v)
 		}
 		h.Roles = rolesFromTags(hero["sortid"], "sort_title")
 		h.RawLanes, h.Lanes = lanesFromTags(hero["roadsort"])
@@ -380,6 +400,12 @@ func rawString(raw json.RawMessage) string {
 		return n.String()
 	}
 	return ""
+}
+
+func looksLikeImageValue(v string) bool {
+	l := strings.ToLower(v)
+	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") ||
+		strings.HasPrefix(l, "//") || strings.HasPrefix(l, "data:image/")
 }
 
 func parseInt(s string) int {

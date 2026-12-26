@@ -432,6 +432,17 @@ func Apply(diff Diff, heroes []draft.Hero, opts ImportOptions) ([]draft.Hero, Ap
 			h.Portrait = h.Avatar
 		}
 		h.Img = h.Avatar
+		if h.PortraitKind == "" {
+			if h.Portrait != "" {
+				h.PortraitKind = draft.PortraitKindArt
+				h.PortraitMissing = false
+			} else if h.Avatar != "" {
+				h.PortraitKind = draft.PortraitKindIconFallback
+				h.PortraitMissing = true
+			}
+		} else if h.Portrait != "" && h.PortraitKind == draft.PortraitKindArt {
+			h.PortraitMissing = false
+		}
 		if changed {
 			if isNew {
 				res.Added++

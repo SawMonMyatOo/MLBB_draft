@@ -749,3 +749,112 @@ func TestEmbeddedFontsPresent(t *testing.T) {
 		}
 	}
 }
+
+// --- Sixth follow-up: /control page + new admin hooks ----------------------
+
+func TestControlPageSelfHostedAndSafe(t *testing.T) {
+	for _, name := range []string{"control.html", "static/control.js", "static/admin.css"} {
+		if got := readEmbedded(t, name); len(got) == 0 {
+			t.Errorf("%s is empty", name)
+		}
+	}
+	src := readEmbedded(t, "control.html")
+	for _, want := range []string{
+		`<link rel="icon" href="data:,">`,
+		`href="/static/admin.css"`,
+		`rel="preload"`,
+		`href="/fonts/chakra-petch-latin-700.woff2"`,
+		`href="/fonts/orbitron-latin-900.woff2"`,
+		`id="ctlHeadsBlue"`,
+		`id="ctlHeadsRed"`,
+		`id="ctlHeadsBoth"`,
+		`id="ctlLineupRows"`,
+		`id="ctlLineupMode"`,
+		`id="ctlLineupApply"`,
+		`PREVIEW VS IN-GAME`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("control.html is missing %q", want)
+		}
+	}
+	scan := scanScripts(t, "control.html", src)
+	wantScripts := []string{"/static/store.js", "/static/control.js"}
+	if len(scan.refs) != len(wantScripts) {
+		t.Fatalf("control.html scripts = %v, want %v", scan.refs, wantScripts)
+	}
+	for i := range wantScripts {
+		if scan.refs[i] != wantScripts[i] {
+			t.Errorf("control.html script %d = %q, want %q", i, scan.refs[i], wantScripts[i])
+		}
+	}
+	if scan.inlineBytes != 0 {
+		t.Errorf("control.html should have no inline JavaScript, found %d bytes", scan.inlineBytes)
+	}
+	for _, name := range []string{"control.html", "static/control.js"} {
+		body := readEmbedded(t, name)
+		cleaned := strings.ReplaceAll(body, "http://www.w3.org/2000/svg", "")
+		if strings.Contains(cleaned, "http://") || strings.Contains(cleaned, "https://") {
+			t.Errorf("%s contains an external http(s) reference", name)
+		}
+		if externalURL.MatchString(body) {
+			t.Errorf("%s loads an external URL", name)
+		}
+		if strings.Contains(body, "//cdn") || strings.Contains(body, "cdn.") {
+			t.Errorf("%s mentions a CDN", name)
+		}
+	}
+	js := readEmbedded(t, "static/control.js")
+	if m := unsafeDOMAPI.FindString(js); m != "" {
+		t.Errorf("control.js uses unsafe DOM API %q", m)
+	}
+	ids := make(map[string]bool)
+	for _, m := range staticIDRE.FindAllStringSubmatch(src, -1) {
+		ids[m[1]] = true
+	}
+	if strings.Contains(js, `$("`) {
+		t.Errorf("control.js should use single-quoted element ids")
+	}
+	for _, m := range dollarIDRE.FindAllStringSubmatch(js, -1) {
+		if !ids[m[1]] {
+			t.Errorf("control.js looks up #%s but control.html has no such id", m[1])
+		}
+	}
+	for _, want := range []string{
+		"/api/frame/heads", "/api/frame/heads/toggle", "/api/lineup/", "/by-heroes",
+		"/copy-previous", "/api/settings", "HIDDEN ON AIR", "mlbb-draft.hotkeys", "Alt+1", "Alt+H",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("control.js is missing expected hook %q", want)
+		}
+	}
+}
+
+func TestAdminFollowUpHooks(t *testing.T) {
+	js := readEmbedded(t, "static/admin.js")
+	for _, want := range []string{
+		"resetQuickAfterLock", "quickSearchClear", "/api/frame/heads", "/api/frame/heads/toggle",
+		"/api/lineup/", "/by-heroes", "/copy-previous", "/api/heroes/portraits/fetch",
+		"/api/jobs/", "/api/frame/contrast-report", "fitCoverToTargets", "COVER_INCOMPLETE",
+		"HIDDEN ON AIR", "frame-heads", "icon-fallback", "portraitMissing", "lineupKeepOrder",
+		"lineupHeroBadge", "setKeepLineupOrder", "setAutoHideHeadsSec", "setShowHeroBadge",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("admin.js is missing sixth-follow-up hook %q", want)
+		}
+	}
+	html := readEmbedded(t, "index.html")
+	for _, want := range []string{
+		`id="quickSearchClear"`, `id="setKeepLineupOrder"`, `id="setResetRoleChipAfterLock"`,
+		`id="setShowHeroBadge"`, `id="setHeadsDefaultVisible"`, `id="setAutoShowHeads"`,
+		`id="setAutoHideHeadsSec"`, `id="portraitPanel"`, `id="btnPortraitFetchMissing"`,
+		`id="btnPortraitFetchAll"`, `id="btnPortraitFetchSelected"`, `id="frameContrastCard"`,
+		`id="frameCoverCard"`, `id="btnFrameFixContrast"`, `id="btnFrameFitCover"`,
+		`id="btnFrameApplyCover"`, `id="frameLineupCard"`, `id="btnHeadsBlue"`, `id="btnHeadsRed"`,
+		`id="btnHeadsBoth"`, `id="hkBlue"`, `id="btnSaveHotkeys"`, `id="lineupPreview"`,
+		`id="lineupRows"`, `id="heroAvatarImg"`, `href="/control"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html is missing sixth-follow-up element %q", want)
+		}
+	}
+}

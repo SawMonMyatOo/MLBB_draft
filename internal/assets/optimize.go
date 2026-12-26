@@ -56,12 +56,15 @@ type Limit struct {
 	KeepAlpha bool
 	// TargetBytes is the file-size budget.
 	TargetBytes int
+	// AlphaTargetBytes, when > 0, is the larger budget for cutout images
+	// that keep transparency (e.g. hero portrait art with alpha).
+	AlphaTargetBytes int
 }
 
 // Limits is the published size table.
 var Limits = map[Kind]Limit{
 	KindHeroAvatar:   {MaxW: 256, MaxH: 256, TargetBytes: 25 << 10},
-	KindHeroPortrait: {MaxW: 640, WidthOnly: true, TargetBytes: 90 << 10},
+	KindHeroPortrait: {MaxW: 640, WidthOnly: true, TargetBytes: 90 << 10, AlphaTargetBytes: 130 << 10},
 	KindTeamLogo:     {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 40 << 10},
 	KindPlayerPhoto:  {MaxW: 540, MaxH: 960, KeepAlpha: true, TargetBytes: 130 << 10},
 	KindPlayerHead:   {MaxW: 256, MaxH: 256, TargetBytes: 20 << 10},
@@ -212,6 +215,24 @@ func encodeImage(base *image.RGBA, kind Kind, lim Limit, enc *encoder) Result {
 		return encodeBrandLogo(resizeToLimit(base, lim), lim, enc)
 	case KindFrameArt:
 		return encodeFrameArt(resizeToLimit(base, lim), lim, enc)
+	case KindHeroPortrait:
+		resized := resizeToLimit(base, lim)
+		if !isOpaque(resized) {
+			target := lim.AlphaTargetBytes
+			if target <= 0 {
+				target = lim.TargetBytes
+			}
+			res, err := compress(resized, true, enc, target)
+			if err != nil {
+				return Result{}
+			}
+			return res
+		}
+		res, err := compress(resized, false, enc, lim.TargetBytes)
+		if err != nil {
+			return Result{}
+		}
+		return res
 	}
 	resized := resizeToLimit(base, lim)
 	alpha := lim.KeepAlpha || !isOpaque(resized)
@@ -1128,3 +1149,28 @@ func EnableKeepOriginals() {
 
 // KeepOriginals reports whether raw uploads are preserved.
 func KeepOriginals() bool { return keepOriginals }
+
+// AvatarFromPortrait produces the 256x256 face-centered avatar icon from a
+// full portrait. The returned bytes use the avatar budget.
+func AvatarFromPortrait(src []byte, fx, fy float64) (Result, error) {
+	img, format, err := decodeImage(bytes.NewReader(src))
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	switch format {
+	case "png", "jpeg", "gif", "webp":
+	default:
+		return Result{}, fmt.Errorf("%w: %s", ErrUnsupported, format)
+	}
+	base := toRGBA(img)
+	if hasAlpha(base) {
+		clearHiddenRGB(base)
+	}
+	head := resizeExact(cropHead(base, fx, fy), 256, 256)
+	res := encodeImage(head, KindHeroAvatar, Limits[KindHeroAvatar], ActiveEncoder())
+	if len(res.Bytes) == 0 {
+		return Result{}, ErrEncoder
+	}
+	res.SourceBytes = len(src)
+	return res, nil
+}

@@ -20,7 +20,7 @@ func TestFrameSaveAndPublishRejectHUDCover(t *testing.T) {
 	live := getFrame(t, env).Profile.Clone()
 
 	cover := frame.Element{
-		ID: "hudCover", Type: frame.TypeText, Name: "HUD cover", Visible: true,
+		ID: "hudCoverBad", Type: frame.TypeHUDCover, Name: "HUD cover", Visible: true,
 		X: 100, Y: 200, W: 120, H: 40, Opacity: 1, Anchor: "top-left",
 		Style: map[string]any{"text": "X", "fontSize": 20.0},
 		Props: map[string]any{},
@@ -39,7 +39,7 @@ func TestFrameSaveAndPublishRejectHUDCover(t *testing.T) {
 	}
 	sawMinimap := false
 	for _, d := range e.Details {
-		if d.ElementID == "hudCover" && d.ZoneID == "minimap" {
+		if d.ElementID == "hudCoverBad" && d.ZoneID == "minimap" {
 			sawMinimap = true
 		}
 	}
@@ -68,12 +68,20 @@ func TestFrameSaveAndPublishRejectHUDCover(t *testing.T) {
 	// Publish independently re-validates the stored working copy and returns
 	// 422 even if a violating copy reached storage another way.
 	bad2 := live.Clone()
-	bad2.Elements = append(bad2.Elements, frame.Element{
-		ID: "hudCover", Type: frame.TypeText, Name: "HUD cover", Visible: true,
-		X: 100, Y: 200, W: 120, H: 40, Opacity: 1, Anchor: "top-left",
-		Style: map[string]any{"text": "X", "fontSize": 20.0},
-		Props: map[string]any{},
-	})
+	for i := range bad2.Elements {
+		if bad2.Elements[i].ID == "hudCover" {
+			bad2.Elements[i].X, bad2.Elements[i].Y = 100, 200
+			bad2.Elements[i].W, bad2.Elements[i].H = 120, 40
+			bad2.Elements[i].Props["points"] = "100,200 220,200 220,240 100,240"
+		}
+	}
+	filtered := bad2.Elements[:0]
+	for _, el := range bad2.Elements {
+		if el.ID != "casters" {
+			filtered = append(filtered, el)
+		}
+	}
+	bad2.Elements = filtered
 	env.svc.frameMu.Lock()
 	env.svc.frame.Working[frame.DefaultProfileID] = bad2
 	env.svc.frameMu.Unlock()
@@ -146,7 +154,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 	v1 := frame.DefaultProfile().Clone()
 	v1.ID = "legacy-v1"
 	v1.Name = "Legacy frame v1"
-	v1.SchemaVersion = frame.PreviousSchemaVersion
+	v1.SchemaVersion = frame.V1SchemaVersion
 	v1.Frame = frame.FrameSettings{}
 	v1.Theme = map[string]string{
 		"blue": "#1535C8", "red": "#C41F1B", "blueBase": "#0D6E8F", "redBase": "#8F2230",
@@ -175,7 +183,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 		}
 	}
 
-	// Creating/importing a v1 profile backs it up and migrates it to v2.
+	// Creating/importing a v1 profile backs it up and migrates it to v3.
 	resp, b := doJSON(t, http.MethodPost, base+"/api/frame/profiles", "", v1)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create v1 = %d %s", resp.StatusCode, b)
@@ -187,7 +195,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := created.Profile
-	if p.ID != "legacy-v1" || p.SchemaVersion != frame.SchemaVersion || p.MigratedFrom != 1 ||
+	if p.ID != "legacy-v1" || p.SchemaVersion != frame.SchemaVersion || p.MigratedFrom != frame.V1SchemaVersion ||
 		p.MigrationAt == 0 || p.MigrationNote == "" {
 		t.Fatalf("migrated profile metadata = %+v", p)
 	}
@@ -207,13 +215,13 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 	backupPath := filepath.Join(env.dir, "legacy-v1.v1.json")
 	rawBackup, err := os.ReadFile(backupPath)
 	if err != nil {
-		t.Fatalf("v1 backup missing: %v", err)
+		t.Fatalf("v2 backup missing: %v", err)
 	}
 	var backup frame.Profile
 	if err := json.Unmarshal(rawBackup, &backup); err != nil {
 		t.Fatalf("decode backup: %v", err)
 	}
-	if backup.SchemaVersion != frame.PreviousSchemaVersion || backup.Theme["gold"] != "#C9A84C" {
+	if backup.SchemaVersion != frame.V1SchemaVersion || backup.Theme["gold"] != "#C9A84C" {
 		t.Fatalf("backup = %+v", backup)
 	}
 	hasTint := false
@@ -241,7 +249,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 	for _, bk := range mig.Backups {
 		if bk.ID == "legacy-v1" {
 			found = true
-			if bk.File != "legacy-v1.v1.json" || bk.Undone || bk.SchemaVersion != 1 || bk.MigrationNote == "" {
+			if bk.File != "legacy-v1.v1.json" || bk.Undone || bk.SchemaVersion != frame.V1SchemaVersion || bk.MigrationNote == "" {
 				t.Fatalf("backup row = %+v", bk)
 			}
 		}
@@ -250,7 +258,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 		t.Fatalf("legacy backup not listed: %s", b)
 	}
 
-	// Undo restores the v1 layout, gold trim, tint wash and numeral score.
+	// Undo restores the v2 layout, gold trim, tint wash and numeral score.
 	resp, b = doJSON(t, http.MethodPost, base+"/api/frame/migrations/legacy-v1/undo", "", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("undo = %d %s", resp.StatusCode, b)
@@ -262,7 +270,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := undone.Profile
-	if u.SchemaVersion != frame.PreviousSchemaVersion || u.Theme["trim"] != "#C9A84C" {
+	if u.SchemaVersion != frame.V1SchemaVersion || u.Theme["trim"] != "#C9A84C" {
 		t.Fatalf("undone profile = %+v", u)
 	}
 	hasTint = false
@@ -299,13 +307,13 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Profile.SchemaVersion != frame.PreviousSchemaVersion {
+	if got.Profile.SchemaVersion != frame.V1SchemaVersion {
 		t.Fatalf("undo did not survive restart: schema=%d", got.Profile.SchemaVersion)
 	}
 	// The backup file is not overwritten by auto-migration on restart.
 	raw2, err := os.ReadFile(filepath.Join(dir, "legacy-v1.v1.json"))
 	if err != nil || !bytes.Equal(raw2, rawBackup) {
-		t.Fatal("v1 backup changed across undo/restart")
+		t.Fatal("v2 backup changed across undo/restart")
 	}
 	// Listing after restart still marks the migration as undone.
 	resp, b = doJSON(t, http.MethodGet, base2+"/api/frame/migrations", "", nil)
@@ -325,7 +333,7 @@ func TestFrameMigrationBackupUndoAndMigrate(t *testing.T) {
 		t.Fatal("backup missing after restart")
 	}
 
-	// Migrate again upgrades to v2 and clears the undone state; a second
+	// Migrate again upgrades to v3 and clears the undone state; a second
 	// migrate is idempotent.
 	resp, b = doJSON(t, http.MethodPost, base2+"/api/frame/profiles/legacy-v1/migrate", "", nil)
 	if resp.StatusCode != http.StatusOK {

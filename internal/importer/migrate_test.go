@@ -134,12 +134,17 @@ func TestMigrateLegacyState(t *testing.T) {
 	if miya.Name != "Miya" || miya.CropX != 42.5 || miya.CropY != 60.25 || miya.Role2 != "" || miya.LegacyID != "0001" || !strings.HasPrefix(miya.Img, "/assets/") {
 		t.Fatalf("Miya = %+v", miya)
 	}
+	// Legacy img migrated to the avatar slot only; portrait left empty and
+	// flagged missing until portrait art is fetched.
+	if miya.Avatar != miya.Img || miya.Portrait != "" || miya.PortraitKind != draft.PortraitKindIconFallback || !miya.PortraitMissing {
+		t.Fatalf("Miya legacy img migration = %+v", miya)
+	}
 	kagura := byID[25]
 	if kagura.Name != "Kagura" || !strings.HasPrefix(kagura.Img, "/assets/") || kagura.Tier != "S" {
 		t.Fatalf("Kagura = %+v", kagura)
 	}
 	added := byID[273]
-	if added.Name != "Brand New Hero" || added.LegacyID != "9001" || added.CropX != 100 || added.CropY != 0 || added.Img != "" {
+	if added.Name != "Brand New Hero" || added.LegacyID != "9001" || added.CropX != 100 || added.CropY != 0 || added.Img != "" || added.Portrait != "" || !added.PortraitMissing {
 		t.Fatalf("added hero = %+v", added)
 	}
 

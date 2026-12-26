@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MLBB Draft — Quick Control</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="/fonts/chakra-petch-latin-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/orbitron-latin-900.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+
+<body class="control-body" data-ready="0">
+  <div class="control-wrap">
+    <header class="control-head">
+      <div class="control-title">MLBB DRAFT <span>QUICK CONTROL</span></div>
+      <div class="control-actions">
+        <a class="btn btn-ghost btn-sm" href="/">Full admin ↗</a>
+        <a class="btn btn-ghost btn-sm" href="/frame" target="_blank" rel="noopener">Frame ↗</a>
+        <a class="btn btn-ghost btn-sm" href="/display" target="_blank" rel="noopener">Display ↗</a>
+        <span class="conn-pill off" id="ctlConn"><span class="dot"></span><span id="ctlConnText">CONNECTING</span></span>
+      </div>
+    </header>
+
+    <section class="control-card" aria-labelledby="ctlHeadsTitle">
+      <h2 id="ctlHeadsTitle">Player heads — on air</h2>
+      <p class="hint">Large-touch toggle. Blue slides in from the left edge, red from the right; a fresh OBS load
+        renders the current state without animation.</p>
+      <div class="control-hero-btns">
+        <button class="touch-btn" id="ctlHeadsBlue" type="button">
+          <span>BLUE HEADS</span>
+          <small id="ctlHeadsBlueSub">hidden</small>
+        </button>
+        <button class="touch-btn" id="ctlHeadsRed" type="button">
+          <span>RED HEADS</span>
+          <small id="ctlHeadsRedSub">hidden</small>
+        </button>
+        <button class="touch-btn" id="ctlHeadsBoth" type="button">
+          <span id="ctlHeadsBothLabel">SHOW BOTH</span>
+          <small id="ctlHeadsBothSub">Blue + Red</small>
+        </button>
+      </div>
+      <div class="control-status" id="ctlHeadsStatus">Blue: hidden · Red: hidden</div>
+    </section>
+
+    <section class="control-card" aria-labelledby="ctlLineupTitle">
+      <h2 id="ctlLineupTitle">Lineup</h2>
+      <p class="hint">Compact lineup editor — row#, head, player/role, picked hero, drag handle. Changes follow the
+        team through Swap Sides; “By in-game heroes” uses only this team's five locked picks.</p>
+      <div class="filter-bar">
+        <button class="btn btn-ghost btn-sm lineup-side-btn active" id="ctlLineupBlue" type="button">Blue</button>
+        <button class="btn btn-ghost btn-sm lineup-side-btn" id="ctlLineupRed" type="button">Red</button>
+        <label class="field inline-field"><span class="lbl">Mode</span>
+          <select class="inp inp-sm" id="ctlLineupMode" aria-label="Lineup mode">
+            <option value="draft">Draft order</option>
+            <option value="player">Player number</option>
+            <option value="lane">Lane order</option>
+            <option value="custom">Custom drag</option>
+            <option value="heroes">By in-game heroes</option>
+          </select></label>
+        <label class="check"><input id="ctlLineupKeep" type="checkbox"><span>Keep lineup order</span></label>
+      </div>
+      <div class="control-status" id="ctlLineupStatus">—</div>
+      <div class="lineup-preview" aria-label="Lineup preview">
+        <div class="lineup-backdrop" aria-hidden="true">
+          <div class="lineup-backdrop-title">PREVIEW VS IN-GAME</div>
+          <div class="lineup-backdrop-sub">Row guides show where the five head rows land on the broadcast overlay.</div>
+          <div class="lineup-guides" id="ctlLineupGuides"></div>
+        </div>
+        <div class="lineup-rows" id="ctlLineupRows"></div>
+      </div>
+      <div class="control-actions">
+        <button class="btn btn-gold" id="ctlLineupApply" type="button">Apply lineup</button>
+        <button class="btn btn-ghost" id="ctlLineupCopyPrev" type="button">Copy from previous game</button>
+      </div>
+    </section>
+
+    <section class="control-card" aria-labelledby="ctlHkTitle">
+      <h2 id="ctlHkTitle">Heads hotkeys</h2>
+      <p class="hint">Configurable in this browser (localStorage). Defaults: Alt+1 Blue, Alt+2 Red, Alt+H Both.</p>
+      <div class="control-hotkeys">
+        <label class="field"><span class="lbl">Blue</span>
+          <input class="inp" id="ctlHkBlue" type="text" autocomplete="off"></label>
+        <label class="field"><span class="lbl">Red</span>
+          <input class="inp" id="ctlHkRed" type="text" autocomplete="off"></label>
+        <label class="field"><span class="lbl">Both</span>
+          <input class="inp" id="ctlHkBoth" type="text" autocomplete="off"></label>
+      </div>
+      <div class="control-actions">
+        <button class="btn btn-ghost btn-sm" id="ctlSaveHotkeys" type="button">Save hotkeys</button>
+      </div>
+      <div class="control-status" id="ctlHotkeyStatus">Hotkeys ready.</div>
+    </section>
+
+    <section class="control-card" aria-labelledby="ctlDraftTitle">
+      <h2 id="ctlDraftTitle">Draft snapshot</h2>
+      <div class="control-status" id="ctlDraftStatus">Waiting for the server…</div>
+    </section>
+  </div>
+
+  <div id="ctlToast" class="ctl-toast" aria-live="polite"></div>
+
+  <script src="/static/store.js"></script>
+  <script src="/static/control.js"></script>
+</body>
+
+</html>

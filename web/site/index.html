@@ -29,6 +29,7 @@
     <div class="topbar-right">
       <button class="heroes-badge" id="heroesBadge" type="button" hidden>0 new heroes available</button>
       <span class="conn-pill off" id="connPill"><span class="dot"></span><span id="connText">CONNECTING</span></span>
+      <a class="top-link" href="/control" target="_blank" rel="noopener">Quick Control ↗</a>
       <a class="top-link" href="/frame" target="_blank" rel="noopener">Frame ↗</a>
       <a class="top-link" href="/display" target="_blank" rel="noopener">Display ↗</a>
       <a class="top-link" href="/loading" target="_blank" rel="noopener">Loading ↗</a>
@@ -161,8 +162,11 @@
           </div>
           <div class="context-line" id="quickContext">Waiting for the server…</div>
           <div class="filter-bar">
-            <input class="inp search" id="quickSearch" type="search" placeholder="Search heroes…" autocomplete="off"
-              aria-label="Search heroes for quick ban/pick">
+            <div class="search-wrap">
+              <input class="inp search" id="quickSearch" type="search" placeholder="Search heroes… ( / )" autocomplete="off"
+                aria-label="Search heroes for quick ban/pick">
+              <button class="search-clear" id="quickSearchClear" type="button" aria-label="Clear search" hidden>×</button>
+            </div>
             <div class="chips" id="quickRoleChips"></div>
             <label class="sort-wrap"><span class="muted small">Sort</span>
               <select class="inp inp-sm" id="quickSort" aria-label="Sort quick heroes">
@@ -251,6 +255,52 @@
               <option value="skip">Skip all remaining slots in the turn</option>
               <option value="random">Auto-pick a random available hero per remaining slot</option>
             </select>
+          </div>
+
+          <div class="divider"></div>
+          <div class="card-title">Follow-up behavior</div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Keep lineup order</div>
+              <div class="toggle-desc">When ticked, Next Game and Reset Draft carry each team's latest lineup order into
+                the current game. When off (default) lineups return to Draft order.</div>
+            </div>
+            <label class="switch"><input id="setKeepLineupOrder" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Reset role chip to ALL after lock</div>
+              <div class="toggle-desc">After a successful Quick Ban/Pick confirm, also clear the role filter. Off by
+                default: the search resets but the role chip and sort stay.</div>
+            </div>
+            <label class="switch"><input id="setResetRoleChipAfterLock" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show hero badge on player heads</div>
+              <div class="toggle-desc">Adds a small picked-hero avatar badge on each player head row. Off by default on
+                air; admin preview always shows it.</div>
+            </div>
+            <label class="switch"><input id="setShowHeroBadge" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Show player heads by default after reset</div>
+              <div class="toggle-desc">Player heads always start hidden after server start and new games. Turn this on
+                to start them visible after Reset Draft instead.</div>
+            </div>
+            <label class="switch"><input id="setHeadsDefaultVisible" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Auto-show heads when game number changes</div>
+              <div class="toggle-desc">Show both head columns automatically on Next Game.</div>
+            </div>
+            <label class="switch"><input id="setAutoShowHeads" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="form-grid two">
+            <label class="field"><span class="lbl">Auto-hide heads after <em>seconds; 0 = never</em></span>
+              <input class="inp" id="setAutoHideHeadsSec" type="number" min="0" max="86400" step="1" inputmode="numeric"></label>
           </div>
 
           <div class="form-actions">
@@ -441,6 +491,28 @@
             <button class="btn btn-ghost" id="btnSyncHeroes" type="button">⟳ Sync Heroes</button>
             <button class="btn btn-gold" id="btnAddHero" type="button">＋ Add Hero</button>
           </div>
+        </div>
+
+        <div class="card" id="portraitPanel">
+          <div class="card-head">
+            <div class="card-title">Portraits</div>
+            <span class="muted small" id="portraitSummary">—</span>
+          </div>
+          <p class="hint" id="portraitNotice">Portraits are full hero art used in pick/ban slots, loading cards and the
+            confirm dialog. Small icons stay on quick-pick tiles. Heroes without art show an “icon only” marker and
+            fall back to their avatar on air.</p>
+          <div class="filter-bar portrait-actions">
+            <button class="btn btn-gold btn-sm" id="btnPortraitFetchMissing" type="button">Fetch missing portraits</button>
+            <button class="btn btn-ghost btn-sm" id="btnPortraitFetchAll" type="button">Fetch all</button>
+            <button class="btn btn-ghost btn-sm" id="btnPortraitFetchSelected" type="button" disabled>Fetch selected</button>
+            <label class="check"><input id="portraitForce" type="checkbox"><span>Force refetch</span></label>
+            <label class="check"><input id="portraitOverwriteEdits" type="checkbox"><span>Overwrite my edits</span></label>
+          </div>
+          <div class="progress" id="portraitProgress" hidden>
+            <div class="progress-bar"><span id="portraitProgressFill"></span></div>
+            <span class="progress-text" id="portraitProgressText">Fetching portraits…</span>
+          </div>
+          <div id="portraitMissingList"></div>
         </div>
 
         <div class="card">
@@ -748,6 +820,36 @@
           </div>
         </div>
 
+        <div class="card" id="frameContrastCard">
+          <div class="card-head">
+            <div class="card-title">Contrast engine</div>
+            <span class="contrast-badge" id="frameContrastBadge">—</span>
+          </div>
+          <p class="hint">Every save and publish re-runs the WCAG contrast engine and resolves <code>ink:auto</code> to
+            concrete stored colors. Warnings never block publishing. Thresholds: 4.5 normal text, 3.0 for ≥24px or
+            ≥19px bold, 3:1 non-text UI.</p>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnFrameFixContrast" type="button">Fix contrast</button>
+            <button class="btn btn-ghost btn-sm" id="btnFrameContrastReport" type="button">Refresh report</button>
+          </div>
+          <p class="hint" id="frameContrastSummary">Run refresh to load the report.</p>
+          <div id="frameContrastList" class="contrast-list"></div>
+          <div id="frameCoverWarnings" class="cover-warnings"></div>
+        </div>
+
+        <div class="card" id="frameCoverCard">
+          <div class="card-title">Cover targets</div>
+          <p class="hint">Game HUD areas the opaque <code>hudCover</code> panel is meant to hide. Edit in canvas
+            pixels; window percentages update on save. The panel must contain each active target plus an 8 px margin
+            and never overlap protected zones.</p>
+          <div id="frameCoverTargets"></div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnFrameAddCover" type="button">Add cover target</button>
+            <button class="btn btn-gold btn-sm" id="btnFrameFitCover" type="button">Fit cover to targets</button>
+            <button class="btn btn-gold btn-sm" id="btnFrameSaveCovers" type="button">Save cover targets</button>
+          </div>
+        </div>
+
         <div class="card" id="frameZonesCard">
           <div class="card-title">Protected HUD zones</div>
           <p class="hint">No frame element may cover these in-game HUD areas. Saving or publishing returns
@@ -780,6 +882,67 @@
           <div class="stat-actions">
             <button class="btn btn-gold btn-sm" id="btnFrameSaveHeads" type="button">Save head mapping</button>
           </div>
+          <div class="divider"></div>
+          <div class="card-title">Live visibility (on air)</div>
+          <p class="hint">Heads start hidden after server start and new games. Toggling here animates the OBS overlay
+            (slide from the outside edge); a fresh load renders the current state instantly.</p>
+          <div class="frame-heads-live">
+            <div class="frame-heads-state" id="frameHeadsStatus">Blue: hidden · Red: hidden</div>
+            <div class="stat-actions">
+              <button class="btn btn-ghost btn-sm heads-live-btn" id="btnHeadsBlue" type="button">Blue heads</button>
+              <button class="btn btn-ghost btn-sm heads-live-btn" id="btnHeadsRed" type="button">Red heads</button>
+              <button class="btn btn-gold btn-sm heads-live-btn" id="btnHeadsBoth" type="button">Show both</button>
+            </div>
+          </div>
+          <div class="form-grid three">
+            <label class="field"><span class="lbl">Hotkey Blue</span>
+              <input class="inp" id="hkBlue" type="text" placeholder="Alt+1" autocomplete="off"></label>
+            <label class="field"><span class="lbl">Hotkey Red</span>
+              <input class="inp" id="hkRed" type="text" placeholder="Alt+2" autocomplete="off"></label>
+            <label class="field"><span class="lbl">Hotkey Both</span>
+              <input class="inp" id="hkBoth" type="text" placeholder="Alt+H" autocomplete="off"></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnSaveHotkeys" type="button">Save hotkeys</button>
+            <span class="hint" id="hotkeyHint">Saved in this browser (localStorage).</span>
+          </div>
+        </div>
+
+        <div class="card" id="frameLineupCard">
+          <div class="card-head">
+            <div class="card-title">Lineup</div>
+            <span class="muted small" id="lineupStatus">—</span>
+          </div>
+          <p class="hint">Each row pairs a player with the hero they picked. Lineups follow the TEAM through Swap
+            Sides; Draft order is the default. “By in-game heroes” uses only that team's five locked picks, and the
+            server derives the row order.</p>
+          <div class="filter-bar">
+            <button class="btn btn-ghost btn-sm lineup-side-btn" id="btnLineupBlue" type="button">Blue lineup</button>
+            <button class="btn btn-ghost btn-sm lineup-side-btn" id="btnLineupRed" type="button">Red lineup</button>
+            <label class="field inline-field"><span class="lbl">Mode</span>
+              <select class="inp inp-sm" id="lineupMode" aria-label="Lineup mode">
+                <option value="draft">Draft order</option>
+                <option value="player">Player number</option>
+                <option value="lane">Lane order (EXP/Jungle/Mid/Gold/Roam)</option>
+                <option value="custom">Custom drag</option>
+                <option value="heroes">By in-game heroes</option>
+              </select></label>
+            <label class="check"><input id="lineupKeepOrder" type="checkbox"><span>Keep lineup order</span></label>
+            <label class="check"><input id="lineupHeroBadge" type="checkbox"><span>Hero badge on air</span></label>
+          </div>
+          <div class="lineup-preview" id="lineupPreview" aria-label="Lineup preview">
+            <div class="lineup-backdrop" id="lineupBackdrop" aria-hidden="true">
+              <div class="lineup-backdrop-title">PREVIEW VS IN-GAME</div>
+              <div class="lineup-backdrop-sub">Row guides show where the five head rows land; backdrop is a reference
+                only and never appears on air.</div>
+              <div class="lineup-guides" id="lineupGuides"></div>
+            </div>
+            <div class="lineup-rows" id="lineupRows"></div>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnLineupApply" type="button">Apply lineup mode</button>
+            <button class="btn btn-ghost btn-sm" id="btnLineupCopyPrev" type="button">Copy from previous game</button>
+          </div>
         </div>
 
         <div class="card" id="frameCalCard">
@@ -800,6 +963,7 @@
           <pre class="hint" id="frameCalResult" style="white-space:pre-wrap"></pre>
           <div class="stat-actions" id="frameCalApplyRow" hidden>
             <button class="btn btn-ghost btn-sm" id="btnFrameApplyZones" type="button">Apply suggested zones</button>
+            <button class="btn btn-ghost btn-sm" id="btnFrameApplyCover" type="button">Apply suggested cover target</button>
           </div>
         </div>
 
@@ -931,6 +1095,10 @@
               placeholder="Paste an image link (optional)">
           </div>
           <div class="hint" id="heroImageHint">The image is downloaded and stored locally by the server.</div>
+          <div class="hero-media-slots">
+            <div class="hero-avatar-prev"><img id="heroAvatarImg" alt="Avatar preview" hidden><span id="heroAvatarFb">NO AVATAR</span></div>
+            <div class="hint" id="heroImageKind">—</div>
+          </div>
         </div>
         <div class="hero-edit-fields">
           <label class="field">

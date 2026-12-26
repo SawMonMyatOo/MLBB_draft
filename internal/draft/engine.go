@@ -107,6 +107,8 @@ func DefaultSettings() Settings {
 		ShowDraftOrder: false, HeroSortOrder: "id",
 		ShowTimer: true, ShowActionLabel: true, ShowTournamentBar: true,
 		ShowPauseIndicator: false,
+		ShowHeroBadge:      false, HeadsDefaultVisible: false, KeepLineupOrder: false,
+		ResetRoleChipAfterLock: false, AutoHideHeadsSec: 0, AutoShowHeadsOnGameChange: false,
 	}
 }
 
@@ -136,6 +138,23 @@ func (e *Engine) Revision() int64 {
 func (e *Engine) Touch() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.bumpLocked()
+}
+
+// SetLineups replaces the persisted lineup list without bumping the revision.
+// The service calls it as part of an atomic state commit (lineup reset/copy).
+func (e *Engine) SetLineups(ls []Lineup) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.st.Lineups = append([]Lineup(nil), ls...)
+}
+
+// ReplaceLineups installs the lineup list and bumps the revision. It is used
+// by the lineup API so the state SSE event carries the new order.
+func (e *Engine) ReplaceLineups(ls []Lineup) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.st.Lineups = append([]Lineup(nil), ls...)
 	e.bumpLocked()
 }
 
@@ -243,11 +262,11 @@ func (e *Engine) Resume() error {
 func (e *Engine) Reset() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.resetLocked()
 	// Reset Draft also returns the automatic game number to 0; the frame
 	// plate keeps showing GAME 1 until the next Next Game advances it.
 	e.st.Tournament.SetGameNumber(0)
 	e.st.Tournament.Match = syncGameLabel(e.st.Tournament.Match, 1)
+	e.resetLocked()
 	e.bumpLocked()
 	return nil
 }
@@ -263,6 +282,37 @@ func (e *Engine) resetLocked() {
 	d.History = []HistoryEntry{}
 	d.Timer = TimerState{Phase: "idle"}
 	d.OT = map[string]int64{}
+	// Lineups reset to Draft order for the new/current game unless "Keep
+	// lineup order" is ticked, in which case the team's latest earlier-game
+	// order is copied forward and replaces any record for this game. Other
+	// games' records stay so "Copy from previous game" still works.
+	gameNo := e.st.Tournament.GameNumber()
+	if e.st.Settings.KeepLineupOrder {
+		for _, team := range []Team{e.st.Blue, e.st.Red} {
+			tid := TeamID(team)
+			var best *Lineup
+			for i := range e.st.Lineups {
+				l := e.st.Lineups[i]
+				if l.TeamID == tid && l.GameNo != gameNo && (best == nil || l.GameNo > best.GameNo) {
+					cp := l
+					best = &cp
+				}
+			}
+			if best != nil {
+				cp := *best
+				cp.GameNo = gameNo
+				e.st.Lineups = SetLineup(e.st.Lineups, cp)
+			}
+		}
+	} else {
+		kept := e.st.Lineups[:0]
+		for _, l := range e.st.Lineups {
+			if l.GameNo != gameNo {
+				kept = append(kept, l)
+			}
+		}
+		e.st.Lineups = kept
+	}
 }
 
 // Apply locks a hero into the current step using sensible defaults for slot,

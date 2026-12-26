@@ -1709,7 +1709,7 @@ if (active.keys[key]) node.classList.add('active-slot');
 if (active.next === key) node.classList.add('next-slot');
 if (fresh[key]) node.classList.add('reveal');
 if (hero) {
-var src = safeImg(store.heroThumb(hero));
+var src = safeImg(store.heroPortrait(hero));
 if (src) node.appendChild(heroImg2(hero, src, 'ban-img'));
 else node.appendChild(el('div', 'ban-fallback', hero.name || 'HERO'));
 node.appendChild(el('div', 'ban-veil'));

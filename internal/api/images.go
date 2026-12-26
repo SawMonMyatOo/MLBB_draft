@@ -10,6 +10,7 @@ import (
 
 	"mlbb-draft/internal/assets"
 	"mlbb-draft/internal/draft"
+	"mlbb-draft/seed"
 )
 
 // Image kind mapping for the admin upload endpoints. Every image that enters
@@ -85,16 +86,66 @@ func mergeEdited(existing, added []string) []string {
 	return out
 }
 
-// normalizeHeroImages mirrors the legacy single image into both variants so
-// every overlay can pick the right one.
+// seedPortraitRefs returns the bundled seed portrait references keyed by
+// lowercase hero name. Bundled artwork already ships full art, so it is not
+// treated as a legacy mirrored icon.
+var seedPortraitRefs = func() map[string]string {
+	out := map[string]string{}
+	for _, h := range seed.Heroes() {
+		if h.Portrait != "" {
+			out[strings.ToLower(strings.TrimSpace(h.Name))] = h.Portrait
+		}
+	}
+	return out
+}()
+
+func isSeedHeroPortrait(h *draft.Hero) bool {
+	ref, ok := seedPortraitRefs[strings.ToLower(strings.TrimSpace(h.Name))]
+	if !ok || h.Portrait == "" {
+		return false
+	}
+	p := strings.TrimPrefix(h.Portrait, "/seed/")
+	r := strings.TrimPrefix(ref, "/seed/")
+	return strings.EqualFold(p, r)
+}
+
+// normalizeHeroImages migrates legacy single-image heroes and keeps the
+// avatar/portrait variants consistent. Legacy heroes stored an icon in Img
+// (and old builds mirrored it into Portrait): those become avatar-only with
+// portrait empty + PortraitMissing=true so overlays know to fall back to the
+// avatar with an "icon only" marker until Fetch portraits fills them in.
 func normalizeHeroImages(h *draft.Hero) {
+	h.Avatar = strings.TrimSpace(h.Avatar)
+	h.Portrait = strings.TrimSpace(h.Portrait)
+	h.Img = strings.TrimSpace(h.Img)
 	if h.Avatar == "" {
 		h.Avatar = h.Img
 	}
-	if h.Portrait == "" {
-		h.Portrait = h.Avatar
-	}
 	if h.Img == "" {
+		h.Img = h.Avatar
+	}
+	if h.PortraitKind == "" {
+		legacyMirror := h.Portrait != "" && (h.Portrait == h.Avatar || h.Portrait == h.Img)
+		if legacyMirror && !isSeedHeroPortrait(h) {
+			h.Portrait = ""
+		} else if h.Portrait != "" {
+			h.PortraitKind = draft.PortraitKindArt
+		}
+	}
+	if h.Portrait == "" {
+		h.PortraitMissing = true
+		if h.PortraitKind == "" || h.PortraitKind == draft.PortraitKindArt {
+			if h.Avatar != "" {
+				h.PortraitKind = draft.PortraitKindIconFallback
+			} else {
+				h.PortraitKind = ""
+			}
+		}
+	} else {
+		h.PortraitMissing = false
+	}
+	if h.Avatar == "" && h.Portrait != "" {
+		h.Avatar = h.Portrait
 		h.Img = h.Avatar
 	}
 }

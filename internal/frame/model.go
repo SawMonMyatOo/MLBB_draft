@@ -16,8 +16,9 @@ import (
 )
 
 // SchemaVersion is the current FrameProfile layout.
-const SchemaVersion = 2
-const PreviousSchemaVersion = 1
+const SchemaVersion = 3
+const PreviousSchemaVersion = 2
+const V1SchemaVersion = 1
 
 // ErrInvalid wraps every validation failure (HTTP 400 PROFILE_INVALID).
 var ErrInvalid = errors.New("invalid frame profile")
@@ -47,12 +48,13 @@ const (
 	TypeMinimapFrame = "minimapFrame"
 	TypePlayerHeads  = "playerHeads"
 	TypeLowerThird   = "lowerThird"
+	TypeHUDCover     = "hudCover"
 )
 
 var elementTypes = map[string]bool{
 	TypeWindow: true, TypeShape: true, TypePattern: true, TypeImage: true, TypeText: true,
 	TypeTeamBlock: true, TypeScore: true, TypeGamePlate: true, TypeCasters: true, TypeMinimapFrame: true,
-	TypePlayerHeads: true, TypeLowerThird: true,
+	TypePlayerHeads: true, TypeLowerThird: true, TypeHUDCover: true,
 }
 
 var anchors = map[string]bool{
@@ -87,6 +89,11 @@ type Element struct {
 	Style    map[string]any `json:"style,omitempty"`
 	Bind     string         `json:"bind,omitempty"`
 	Props    map[string]any `json:"props,omitempty"`
+	// Ink is "auto" or an explicit color/token for text-bearing elements.
+	// InkResolved is the concrete color chosen by the contrast engine at save
+	// or publish time; the overlay uses it before falling back to Ink.
+	Ink         string `json:"ink,omitempty"`
+	InkResolved string `json:"inkResolved,omitempty"`
 }
 
 // UnmarshalJSON makes a missing "visible" mean true. An explicit false is
@@ -178,6 +185,48 @@ type ProtectedZone struct {
 	On   bool    `json:"on"`
 }
 
+// CoverTarget is a rectangle of the game HUD that a hudCover panel is meant
+// to hide. It is stored in canvas pixels and mirrored as window percentages.
+type CoverTarget struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	W    float64 `json:"w"`
+	H    float64 `json:"h"`
+	// XPct/YPct/WPct/HPct are percentages of the game window (informational,
+	// kept in sync by SyncCoverTargetPercents).
+	XPct float64 `json:"xPct,omitempty"`
+	YPct float64 `json:"yPct,omitempty"`
+	WPct float64 `json:"wPct,omitempty"`
+	HPct float64 `json:"hPct,omitempty"`
+	On   bool    `json:"on"`
+}
+
+// ContrastFinding is one row of the deterministic contrast report.
+type ContrastFinding struct {
+	ElementID string  `json:"elementId"`
+	Element   string  `json:"element"`
+	Preferred string  `json:"preferred,omitempty"`
+	Ink       string  `json:"ink"`
+	Ratio     float64 `json:"ratio"`
+	Threshold float64 `json:"threshold"`
+	Pass      bool    `json:"pass"`
+	Backing   bool    `json:"backing,omitempty"`
+	Outline   bool    `json:"outline,omitempty"`
+	Warning   string  `json:"warning,omitempty"`
+	Surface   string  `json:"surface,omitempty"`
+}
+
+// CoverWarning is a non-blocking validation warning (HTTP 200 + warnings[]).
+type CoverWarning struct {
+	Code      string  `json:"code"`
+	ElementID string  `json:"elementId,omitempty"`
+	TargetID  string  `json:"targetId,omitempty"`
+	Message   string  `json:"message"`
+	Margin    float64 `json:"margin,omitempty"`
+}
+
 type Profile struct {
 	SchemaVersion int               `json:"schemaVersion"`
 	ID            string            `json:"id"`
@@ -189,16 +238,19 @@ type Profile struct {
 	Frame         FrameSettings     `json:"frame"`
 	// ApplyTrimToOverlays is off by default: when true, the active trim color
 	// also tints the draft/display overlays.
-	ApplyTrimToOverlays bool            `json:"applyTrimToOverlays,omitempty"`
-	Elements            []Element       `json:"elements"`
-	Guides              []Guide         `json:"guides"`
-	Protected           []ProtectedZone `json:"protectedZones,omitempty"`
-	Branding            []BrandSlot     `json:"branding"`
-	Sponsors            SponsorSettings `json:"sponsors"`
-	UpdatedAt           int64           `json:"updatedAt,omitempty"`
-	MigratedFrom        int             `json:"migratedFromSchemaVersion,omitempty"`
-	MigrationNote       string          `json:"migrationNote,omitempty"`
-	MigrationAt         int64           `json:"migrationAt,omitempty"`
+	ApplyTrimToOverlays bool              `json:"applyTrimToOverlays,omitempty"`
+	Elements            []Element         `json:"elements"`
+	Guides              []Guide           `json:"guides"`
+	Protected           []ProtectedZone   `json:"protectedZones,omitempty"`
+	CoverTargets        []CoverTarget     `json:"coverTargets,omitempty"`
+	ContrastReport      []ContrastFinding `json:"contrastReport,omitempty"`
+	CustomFrameColors   []string          `json:"customFrameColors,omitempty"`
+	Branding            []BrandSlot       `json:"branding"`
+	Sponsors            SponsorSettings   `json:"sponsors"`
+	UpdatedAt           int64             `json:"updatedAt,omitempty"`
+	MigratedFrom        int               `json:"migratedFromSchemaVersion,omitempty"`
+	MigrationNote       string            `json:"migrationNote,omitempty"`
+	MigrationAt         int64             `json:"migrationAt,omitempty"`
 }
 
 // ThemeKeys are the recolorable tokens elements reference as {theme.KEY}.
@@ -206,6 +258,7 @@ var ThemeKeys = []string{
 	"blue", "red", "blueBase", "redBase", "blueText", "redText",
 	"trim", "trimLight", "gold", "goldLight", "base", "purple", "silver", "bg", "text",
 	"blueGlow", "redGlow", "trimGlow", "goldGlow", "blueTint", "redTint", "blueTintSoft", "redTintSoft",
+	"ink", "paper",
 }
 
 // DefaultTheme is the Aether / Ice Cyan broadcast palette. "trim" is the
@@ -235,6 +288,8 @@ func DefaultTheme() map[string]string {
 		"redTint":      "rgba(58, 16, 24, 0.92)",
 		"blueTintSoft": "rgba(10, 38, 52, 0.36)",
 		"redTintSoft":  "rgba(58, 16, 24, 0.34)",
+		"ink":          "#081018",
+		"paper":        "#FFFFFF",
 	}
 }
 
@@ -248,7 +303,14 @@ func DefaultProtectedZones() []ProtectedZone {
 		{ID: "topHud", Name: "Top HUD strip", X: 635, Y: 135, W: 640, H: 55, On: true},
 		{ID: "leftList", Name: "Left player list", X: 80, Y: 409, W: 135, H: 350, On: true},
 		{ID: "rightList", Name: "Right player list", X: 1705, Y: 409, W: 135, H: 350, On: true},
-		{ID: "buttons", Name: "Right button cluster", X: 1480, Y: 149, W: 340, H: 45, On: true},
+	}
+}
+
+// DefaultCoverTargets is the in-game button cluster hidden by the default
+// red-side hudCover (derived from the reference phone capture).
+func DefaultCoverTargets() []CoverTarget {
+	return []CoverTarget{
+		{ID: "buttons", Name: "Right button cluster", X: 1432, Y: 135, W: 480, H: 80, XPct: 74.58, YPct: 0, WPct: 25, HPct: 9.42, On: true},
 	}
 }
 
@@ -473,7 +535,7 @@ func (p Profile) Clone() Profile {
 func Migrate(p Profile) Profile {
 	from := p.SchemaVersion
 	if p.SchemaVersion <= 0 {
-		p.SchemaVersion = PreviousSchemaVersion
+		p.SchemaVersion = V1SchemaVersion
 	}
 	if p.Canvas.Width == 0 && p.Canvas.Height == 0 {
 		p.Canvas = Canvas{Width: CanvasWidth, Height: CanvasHeight}
@@ -522,7 +584,7 @@ func Migrate(p Profile) Profile {
 	// normalize window geometry to editable frame settings
 	SyncWindowToFrame(&p)
 
-	if p.SchemaVersion < SchemaVersion {
+	if p.SchemaVersion < 2 {
 		if upgradeLegacyDefaultTheme(&p) {
 			if def := DefaultProfile(); def.ID == p.ID {
 				theme := map[string]string{}
@@ -542,10 +604,10 @@ func Migrate(p Profile) Profile {
 				}
 				p.MigrationAt = time.Now().UnixMilli()
 				p.MigrationNote = "Auto-migrated v1 profile to v2 Aether layout; review player heads and protected zones."
-				p.SchemaVersion = SchemaVersion
+				p.SchemaVersion = 2
 			}
 		}
-		if p.SchemaVersion < SchemaVersion {
+		if p.SchemaVersion < 2 {
 			win, hasWin := p.Window()
 			kept := make([]Element, 0, len(p.Elements))
 			for _, e := range p.Elements {
@@ -653,8 +715,12 @@ func Migrate(p Profile) Profile {
 			if p.MigrationNote == "" {
 				p.MigrationNote = "Migrated profile schema to v2 (trim token, pip scores, player heads/casters defaults, protected zones)."
 			}
-			p.SchemaVersion = SchemaVersion
+			p.SchemaVersion = 2
 		}
+	}
+	if p.SchemaVersion < SchemaVersion {
+		migrateV2ToV3(&p, from)
+		p.SchemaVersion = SchemaVersion
 	}
 	for i := range p.Elements {
 		e := &p.Elements[i]
@@ -706,7 +772,7 @@ func Migrate(p Profile) Profile {
 // profile without applying any v2 layout/migration changes. It is used when
 // an operator has explicitly undone a migration.
 func NormalizeV1(p Profile) Profile {
-	p.SchemaVersion = PreviousSchemaVersion
+	p.SchemaVersion = V1SchemaVersion
 	if p.Canvas.Width == 0 && p.Canvas.Height == 0 {
 		p.Canvas = Canvas{Width: CanvasWidth, Height: CanvasHeight}
 	}
@@ -980,6 +1046,34 @@ func elementPaintBounds(e Element) (float64, float64, float64, float64) {
 	return e.X, e.Y, e.W, e.H
 }
 
+// elementInsideHUDCover reports whether e is a child (or declared child) of
+// a visible hudCover and fully contained inside that panel. Children of the
+// panel are part of the allowed window-overlap class.
+func elementInsideHUDCover(p Profile, e Element) bool {
+	ex, ey, ew, eh := elementPaintBounds(e)
+	parent, _ := e.Props["parent"].(string)
+	for _, c := range p.Elements {
+		if c.Type != TypeHUDCover || !c.Visible || c.ID == e.ID {
+			continue
+		}
+		cx, cy, cw, ch := elementPaintBounds(c)
+		inside := rectInside(ex, ey, ew, eh, cx, cy, cw, ch)
+		if !inside {
+			continue
+		}
+		// Explicit parent or a default casters element living in the cover.
+		if parent == c.ID || (e.Type == TypeCasters && parent == "hudCover") {
+			return true
+		}
+		// A casters element located inside the panel without an explicit
+		// parent is treated as a child as well (migration compatibility).
+		if e.Type == TypeCasters && (parent == "" || parent == "hudCover") {
+			return true
+		}
+	}
+	return false
+}
+
 func ValidateHUDCover(p Profile) []HUDCoverViolation {
 	win, _ := p.Window()
 	winY, winH := win.Y, win.H
@@ -1005,7 +1099,7 @@ func ValidateHUDCover(p Profile) []HUDCoverViolation {
 		}
 		ex, ey, ew, eh := elementPaintBounds(e)
 		// Elements over the game picture are forbidden except allow-listed classes.
-		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame {
+		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && !elementInsideHUDCover(p, e) {
 			if rectsOverlap(ex, ey, ew, eh, win.X, winY, win.W, winH) {
 				allowed := false
 				if v, ok := e.Props["allowOverWindow"].(bool); ok && v {
@@ -1243,18 +1337,71 @@ func Validate(p Profile) error {
 			if v, ok := e.Props["side"].(string); ok && v != "" && v != "blue" && v != "red" {
 				return invalid("%s: side %q", where, v)
 			}
-			if v, ok := e.Props["order"].(string); ok && v != "" && v != "pick" && v != "player" && v != "custom" {
-				return invalid("%s: order %q", where, v)
+			if v, ok := e.Props["order"].(string); ok && v != "" {
+				switch v {
+				case "pick", "draft", "slot", "player", "lane", "custom", "heroes", "by-heroes":
+				default:
+					return invalid("%s: order %q", where, v)
+				}
 			}
 			if v, ok := e.Props["rows"].(float64); ok && (v < 1 || v > 10) {
 				return invalid("%s: rows must be 1..10", where)
 			}
 		case TypeLowerThird:
 			// no-op: text/placement validated by common fields
+		case TypeHUDCover:
+			if v, ok := e.Props["shape"].(string); ok && v != "" && v != "rect" && v != "chamfer" && v != "polygon" {
+				return invalid("%s: shape %q", where, v)
+			}
+			if v, ok := e.Props["targetId"].(string); ok {
+				if v != "" {
+					found := false
+					for _, t := range p.CoverTargets {
+						if t.ID == v {
+							found = true
+							break
+						}
+					}
+					if !found {
+						return invalid("%s: targetId %q does not name a coverTarget", where, v)
+					}
+				}
+			}
+		}
+		if e.Ink != "" && e.Ink != "auto" && len(e.Ink) > 64 {
+			return invalid("%s: ink is too long", where)
 		}
 	}
 	if windows != 1 {
 		return invalid("exactly one window element is required (found %d)", windows)
+	}
+	// Children explicitly attached to a hudCover must stay fully inside it.
+	for i := range p.Elements {
+		e := &p.Elements[i]
+		parent, _ := e.Props["parent"].(string)
+		if parent != "hudCover" && parent == "" {
+			continue
+		}
+		if parent == "" {
+			continue
+		}
+		px, py, pw, ph := 0.0, 0.0, 0.0, 0.0
+		found := false
+		for j := range p.Elements {
+			c := &p.Elements[j]
+			if c.Type == TypeHUDCover && c.ID == parent {
+				px, py, pw, ph = elementPaintBounds(*c)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return invalid("element %s: parent %q is not a hudCover", e.ID, parent)
+		}
+		ex, ey, ew, eh := elementPaintBounds(*e)
+		if !rectInside(ex, ey, ew, eh, px, py, pw, ph) {
+			return invalid("element %s must stay inside its hudCover parent", e.ID)
+		}
 	}
 	// frame geometry
 	if !fin(p.Frame.TopHeight) || !fin(p.Frame.BottomHeight) {
@@ -1294,7 +1441,7 @@ func Validate(p Profile) error {
 			continue
 		}
 		// top frame elements must not cover the game window
-		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame {
+		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && !elementInsideHUDCover(p, e) {
 			// polygon shapes may be full-canvas sized but only paint inside frame; check their points.
 			if shape, _ := e.Props["shape"].(string); shape == "polygon" {
 				pts := parsePointsAny(e.Props["points"])
@@ -1340,6 +1487,23 @@ func Validate(p Profile) error {
 		}
 		if z.W < 0 || z.H < 0 || z.X < 0 || z.Y < 0 || z.X+z.W > CanvasWidth+1 || z.Y+z.H > CanvasHeight+1 {
 			return invalid("%s: zone out of canvas bounds", where)
+		}
+	}
+
+	coverIDs := map[string]bool{}
+	for i, t := range p.CoverTargets {
+		where := fmt.Sprintf("coverTargets[%d]", i)
+		if strings.TrimSpace(t.ID) == "" || coverIDs[t.ID] {
+			return invalid("%s: id is required and must be unique", where)
+		}
+		coverIDs[t.ID] = true
+		for name, v := range map[string]float64{"x": t.X, "y": t.Y, "w": t.W, "h": t.H} {
+			if !fin(v) {
+				return invalid("%s: %s must be finite", where, name)
+			}
+		}
+		if t.W <= 0 || t.H <= 0 || t.X < 0 || t.Y < 0 || t.X+t.W > CanvasWidth+1 || t.Y+t.H > CanvasHeight+1 {
+			return invalid("%s: target out of canvas bounds", where)
 		}
 	}
 

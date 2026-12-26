@@ -40,6 +40,13 @@
   var poolFilter = { search: '', role: '' };
   var sortPendingValue = null;
 
+  var portraitJob = { id: '', timer: 0, busy: false };
+  var portraitSelected = {};
+  var lineupUi = { side: 'blue', draft: null, dragFrom: -1, busy: false };
+  var headsLive = { visible: { blue: false, red: false }, loaded: false };
+  var contrastState = { total: 0, pass: 0, fail: 0, warnings: [], report: [], coverWarnings: [], rev: 0 };
+  var HOTKEY_KEY = 'mlbb-draft.hotkeys';
+
   var dispPending = {};
 
   var heroEditing = null;
@@ -1485,7 +1492,8 @@
       toast(isEdit ? 'Pick updated' : (dlg.action === 'pick' ? 'Pick locked' : 'Ban locked'), 'ok');
       return waitRevision(res && res.revision).then(function () {
         if (store && store.state) render();
-        refocusGrid();
+        if (!isEdit) resetQuickAfterLock(store && store.state);
+        else refocusGrid();
       });
     }, function (err) {
       if (lockDlg !== dlg) {
@@ -1642,6 +1650,44 @@
     return tile;
   }
 
+  function syncQuickClear() {
+    var btn = $('quickSearchClear');
+    var inp = $('quickSearch');
+    if (btn) btn.hidden = !(inp && inp.value);
+  }
+
+  function focusQuickSearch() {
+    try {
+      $('quickSearch').focus();
+    } catch (focusErr) {
+      /* ignore */
+    }
+  }
+
+  function setQuickSearch(value, focus) {
+    quickFilter.search = String(value || '');
+    setVal($('quickSearch'), quickFilter.search);
+    syncQuickClear();
+    if (store && store.state) renderQuick(store.state);
+    if (focus) focusQuickSearch();
+  }
+
+  function resetQuickAfterLock(st) {
+    quickFilter.search = '';
+    setVal($('quickSearch'), '');
+    syncQuickClear();
+    var s = (st && st.settings) || {};
+    if (s.resetRoleChipAfterLock) {
+      quickFilter.role = '';
+      var chips = $('quickRoleChips').querySelectorAll('.chip');
+      for (var i = 0; i < chips.length; i++) {
+        chips[i].classList.toggle('active', chips[i].getAttribute('data-role') === 'all');
+      }
+    }
+    if (st) renderQuick(st);
+    focusQuickSearch();
+  }
+
   function renderQuickGrid(st, allow) {
     var grid = $('quickHeroGrid');
     clear(grid);
@@ -1733,10 +1779,24 @@
       }
       out[fields[i][1]] = n;
     }
+    var hideRaw = String($('setAutoHideHeadsSec').value).trim();
+    if (!/^\d+$/.test(hideRaw)) {
+      return { error: 'Auto-hide heads must be a whole number of seconds between 0 and ' + MAX_TIMER + '.' };
+    }
+    var hideSec = parseInt(hideRaw, 10);
+    if (!isFinite(hideSec) || hideSec < 0 || hideSec > MAX_TIMER) {
+      return { error: 'Auto-hide heads must be between 0 and ' + MAX_TIMER + ' seconds.' };
+    }
+    out.autoHideHeadsSec = hideSec;
     out.autoAdvance = $('setAutoAdvance').checked;
     out.soundAlerts = $('setSoundAlerts').checked;
     out.warnAt10 = $('setWarnAt10').checked;
     out.critAt5 = $('setCritAt5').checked;
+    out.keepLineupOrder = $('setKeepLineupOrder').checked;
+    out.resetRoleChipAfterLock = $('setResetRoleChipAfterLock').checked;
+    out.showHeroBadge = $('setShowHeroBadge').checked;
+    out.headsDefaultVisible = $('setHeadsDefaultVisible').checked;
+    out.autoShowHeadsOnGameChange = $('setAutoShowHeads').checked;
     out.onTimeout = $('setOnTimeout').value === 'random' ? 'random' : 'skip';
     return { value: out };
   }
@@ -1753,6 +1813,14 @@
     $('setSoundAlerts').checked = s.soundAlerts !== false;
     $('setWarnAt10').checked = s.warnAt10 !== false;
     $('setCritAt5').checked = s.critAt5 !== false;
+    $('setKeepLineupOrder').checked = !!s.keepLineupOrder;
+    $('setResetRoleChipAfterLock').checked = !!s.resetRoleChipAfterLock;
+    $('setShowHeroBadge').checked = !!s.showHeroBadge;
+    $('setHeadsDefaultVisible').checked = !!s.headsDefaultVisible;
+    $('setAutoShowHeads').checked = !!s.autoShowHeadsOnGameChange;
+    setVal($('setAutoHideHeadsSec'), String(s.autoHideHeadsSec != null ? s.autoHideHeadsSec : 0));
+    if ($('lineupKeepOrder')) $('lineupKeepOrder').checked = !!s.keepLineupOrder;
+    if ($('lineupHeroBadge')) $('lineupHeroBadge').checked = !!s.showHeroBadge;
     var t = s.onTimeout === 'random' ? 'random' : 'skip';
     if ($('setOnTimeout').value !== t) $('setOnTimeout').value = t;
   }
@@ -2767,6 +2835,152 @@
     });
   }
 
+  function heroNeedsPortrait(hero) {
+    if (!hero) return false;
+    return !!hero.portraitMissing || !hero.portrait || hero.portraitKind === 'icon-fallback';
+  }
+
+  function portraitMissingHeroes() {
+    var out = [];
+    var heroes = (store && store.heroes) || [];
+    for (var i = 0; i < heroes.length; i++) {
+      if (heroNeedsPortrait(heroes[i])) out.push(heroes[i]);
+    }
+    return out;
+  }
+
+  function updatePortraitSelectedButton() {
+    var n = Object.keys(portraitSelected).length;
+    var btn = $('btnPortraitFetchSelected');
+    if (btn) {
+      btn.disabled = !n || portraitJob.busy;
+      btn.textContent = n ? ('Fetch selected (' + n + ')') : 'Fetch selected';
+    }
+  }
+
+  function renderPortraitPanel() {
+    if (!$('portraitPanel')) return;
+    var heroes = (store && store.heroes) || [];
+    var missing = portraitMissingHeroes();
+    var iconOnly = 0;
+    for (var i = 0; i < missing.length; i++) {
+      if (missing[i].portraitKind === 'icon-fallback' || missing[i].portraitMissing) iconOnly++;
+    }
+    setText($('portraitSummary'), missing.length
+      ? (missing.length + ' of ' + heroes.length + ' missing portrait art' + (iconOnly ? ' · ' + iconOnly + ' icon fallback' : ''))
+      : ('All ' + heroes.length + ' heroes have portrait art'));
+    var host = $('portraitMissingList');
+    clear(host);
+    if (!missing.length) {
+      host.appendChild(el('p', 'hint', 'No missing portraits. Use “Fetch all” to re-check official and wiki sources.'));
+      updatePortraitSelectedButton();
+      return;
+    }
+    for (var m = 0; m < missing.length; m++) {
+      (function (hero) {
+        var row = el('div', 'portrait-miss-row');
+        var av = el('div', 'portrait-miss-av');
+        mountThumb(av, hero.avatar || hero.img, DraftKit.cropPosition(hero), initialsOf(hero.name, '?'), 'thumb-fb');
+        row.appendChild(av);
+        var meta = el('div', 'portrait-miss-meta');
+        meta.appendChild(el('div', 'portrait-miss-name', hero.name || 'Unnamed'));
+        meta.appendChild(el('span', 'icon-only-chip', 'ICON ONLY'));
+        meta.appendChild(el('div', 'hint', hero.portraitKind === 'manual'
+          ? 'Manual portrait missing file' : 'No portrait art — overlays fall back to the avatar icon.'));
+        row.appendChild(meta);
+        var retry = el('button', 'btn btn-ghost btn-sm', 'Retry');
+        retry.type = 'button';
+        retry.disabled = portraitJob.busy;
+        retry.addEventListener('click', function () {
+          startPortraitFetch('selected', [Number(hero.id)], true);
+        });
+        row.appendChild(retry);
+        var upload = el('button', 'btn btn-gold btn-sm', 'Upload / edit');
+        upload.type = 'button';
+        upload.addEventListener('click', function () { openHeroModal(hero); });
+        row.appendChild(upload);
+        host.appendChild(row);
+      })(missing[m]);
+    }
+    updatePortraitSelectedButton();
+  }
+
+  function renderPortraitJob(job) {
+    var box = $('portraitProgress');
+    var fill = $('portraitProgressFill');
+    var text = $('portraitProgressText');
+    if (!box) return;
+    if (!job) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    var frac = job.total > 0 ? Math.max(0, Math.min(1, job.done / job.total)) : (job.status === 'running' ? 0.35 : 0);
+    if (fill) fill.style.width = Math.round(frac * 100) + '%';
+    var msg = job.message || 'Fetching portraits…';
+    if (job.status === 'done' && job.result) {
+      var r = job.result;
+      msg = 'Done · fetched ' + (r.fetched || 0) + ', skipped ' + (r.skipped || 0) + ', failed ' + (r.failed || 0) +
+        (r.missing ? ', still missing ' + r.missing : '') + (r.dryRun ? ' (dry run)' : '');
+    } else if (job.status === 'failed') {
+      msg = 'Failed: ' + (job.error || 'unknown error');
+    }
+    setText(text, msg);
+  }
+
+  function pollPortraitJob(id) {
+    clearTimeout(portraitJob.timer);
+    (function tick() {
+      api('GET', '/api/jobs/' + encodeURIComponent(id)).then(function (job) {
+        if (!job) return;
+        renderPortraitJob(job);
+        if (job.status === 'done' || job.status === 'failed') {
+          portraitJob.busy = false;
+          portraitJob.id = '';
+          if (job.status === 'done') {
+            portraitSelected = {};
+            toast('Portrait fetch finished', 'ok');
+          } else {
+            toast('Portrait fetch failed: ' + (job.error || 'unknown error'), 'err');
+          }
+          if (store && store.state) renderHeroPool(store.state);
+          renderPortraitPanel();
+          updatePortraitSelectedButton();
+          return;
+        }
+        portraitJob.timer = setTimeout(tick, 300);
+      }).catch(function () {
+        portraitJob.timer = setTimeout(tick, 600);
+      });
+    })();
+  }
+
+  function startPortraitFetch(scope, heroIds, force) {
+    if (portraitJob.busy) return;
+    portraitJob.busy = true;
+    updatePortraitSelectedButton();
+    renderPortraitPanel();
+    var body = {
+      scope: scope,
+      heroIds: heroIds || [],
+      force: !!($('portraitForce') && $('portraitForce').checked) || !!force,
+      overwriteEdits: !!($('portraitOverwriteEdits') && $('portraitOverwriteEdits').checked)
+    };
+    renderPortraitJob({ status: 'running', message: 'Starting portrait fetch…', total: 0, done: 0 });
+    api('POST', '/api/heroes/portraits/fetch', body).then(function (res) {
+      if (!res || !res.jobId) throw new Error('The server did not return a job id.');
+      portraitJob.id = res.jobId;
+      toast('Portrait fetch started', 'ok');
+      pollPortraitJob(res.jobId);
+    }).catch(function (err) {
+      portraitJob.busy = false;
+      renderPortraitJob(null);
+      updatePortraitSelectedButton();
+      renderPortraitPanel();
+      fail(err);
+    });
+  }
+
   function heroCard(hero) {
     var card = el('div', 'hero-card');
     var main = el('button', 'hc-main');
@@ -2785,12 +2999,26 @@
     if (!hero.role) roles.appendChild(el('span', 'role-tag', 'No role'));
     body.appendChild(roles);
     body.appendChild(el('div', 'hc-lanes', (hero.lanes && hero.lanes.length) ? hero.lanes.join(' · ') : 'No lanes set'));
+    if (heroNeedsPortrait(hero)) body.appendChild(el('span', 'icon-only-chip', 'ICON ONLY'));
     main.appendChild(body);
     if (hero.needsTier) card.classList.add('needs-tier');
     main.addEventListener('click', function () {
       openHeroModal(hero);
     });
     card.appendChild(main);
+    var pick = el('label', 'hc-pick');
+    var pbox = el('input');
+    pbox.type = 'checkbox';
+    pbox.checked = !!portraitSelected[Number(hero.id)];
+    pbox.title = 'Select for portrait fetch';
+    pbox.addEventListener('change', function () {
+      if (pbox.checked) portraitSelected[Number(hero.id)] = true;
+      else delete portraitSelected[Number(hero.id)];
+      updatePortraitSelectedButton();
+    });
+    pick.appendChild(pbox);
+    pick.appendChild(el('span', '', 'Select'));
+    card.appendChild(pick);
     var actions = el('div', 'hc-actions');
     var edit = el('button', 'btn btn-ghost', 'Edit');
     edit.type = 'button';
@@ -2830,6 +3058,7 @@
       grid.appendChild(el('div', 'empty-state', 'No heroes in the pool yet. Use "Add Hero" to create the first one.'));
       setText($('poolCount'), '0 heroes');
       renderSortSelects(st);
+      renderPortraitPanel();
       return;
     }
     var list = filterHeroes(heroes, poolFilter, sortOf(st));
@@ -2837,6 +3066,7 @@
     if (!list.length) grid.appendChild(el('div', 'empty-state', 'No heroes match the current search or role filter.'));
     setText($('poolCount'), 'Showing ' + list.length + ' of ' + heroes.length + (heroes.length === 1 ? ' hero' : ' heroes'));
     renderSortSelects(st);
+    renderPortraitPanel();
   }
 
   // --- Hero editor modal ---
@@ -2876,6 +3106,27 @@
     if (!img.hidden) img.style.objectPosition = x + '% ' + y + '%';
   }
 
+  function updateHeroAvatarPreview(hero) {
+    var img = $('heroAvatarImg');
+    var fb = $('heroAvatarFb');
+    if (!img || !fb) return;
+    var url = hero ? (hero.avatar || hero.img || '') : '';
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    fb.hidden = ok;
+    img.hidden = !ok;
+    if (ok) img.src = url;
+    else img.removeAttribute('src');
+    var kind = hero && hero.portraitKind ? hero.portraitKind : '';
+    var label = 'Portrait: ';
+    if (!hero) label += 'new hero';
+    else if (kind === 'manual') label += 'manual upload';
+    else if (hero.portraitMissing || kind === 'icon-fallback' || !hero.portrait) {
+      label = 'Portrait missing — icon only (overlays fall back to the avatar)';
+    } else if (kind === 'art') label += 'full art';
+    else label += (kind || 'art');
+    setText($('heroImageKind'), label);
+  }
+
   function openHeroModal(hero) {
     heroEditing = hero || null;
     revokeHeroPreview();
@@ -2913,6 +3164,7 @@
       img.removeAttribute('src');
     }
     updateHeroPreview();
+    updateHeroAvatarPreview(hero || null);
     heroError('');
     $('heroModal').hidden = false;
     setTimeout(function () {
@@ -4204,14 +4456,19 @@ function openSyncModal() {
   function showHeroPreview() {
     var img = $('heroPreviewImg');
     var fb = $('heroPreviewFb');
-    var url = heroEditing && heroEditing.img ? heroEditing.img : '';
+    var url = heroArtForEdit(heroEditing);
     var ok = !!url && DraftKit.isSafeUrl(url);
     fb.textContent = ok ? '\u00a0' : 'NO IMAGE';
     fb.hidden = ok;
     img.hidden = !ok;
-    if (ok) img.src = url;
-    else img.removeAttribute('src');
+    if (ok) {
+      img.src = url;
+      img.style.objectPosition = DraftKit.cropPosition(heroEditing || {});
+    } else {
+      img.removeAttribute('src');
+    }
     updateHeroPreview();
+    updateHeroAvatarPreview(heroEditing);
   }
 
   function previewHeroFile(file) {
@@ -4236,6 +4493,10 @@ function openSyncModal() {
     fb.hidden = true;
     img.hidden = false;
     img.src = url;
+    var av = $('heroAvatarImg');
+    var afb = $('heroAvatarFb');
+    if (av && afb) { av.src = url; av.hidden = false; afb.hidden = true; }
+    setText($('heroImageKind'), 'New upload — saved as both avatar and portrait');
     updateHeroPreview();
   }
 
@@ -4316,6 +4577,9 @@ function openSyncModal() {
     syncTournament(st);
     syncDisplay(st);
     renderData(st);
+    headsFromStore();
+    renderHeadsLive();
+    renderLineup(st);
     refreshButtons();
   }
 
@@ -4463,6 +4727,8 @@ function openSyncModal() {
     }
 
     paintFrameZones();
+    paintFrameCovers();
+    paintFrameContrast();
     paintFrameHeads();
     setText($('frameStatus'), frameEd.hasWorking
       ? 'Working copy loaded (unpublished). Profile ' + p.id + ' · schema v' + (p.schemaVersion || 0) +
@@ -4511,6 +4777,207 @@ function openSyncModal() {
         host.appendChild(row);
       })(zones[i], i);
     }
+  }
+
+  function frameWindowOf(p) {
+    var f = (p && p.frame) || {};
+    var top = Number(f.topHeight) || 0;
+    var bot = Number(f.bottomHeight) || 0;
+    return { x: 0, y: top, w: 1920, h: Math.max(1, 1080 - top - bot) };
+  }
+
+  function frameCoverWarningsClient(p) {
+    var out = [];
+    if (!p) return out;
+    var win = frameWindowOf(p);
+    var els = p.elements || [];
+    var targets = p.coverTargets || [];
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!e || e.type !== 'hudCover' || e.visible === false) continue;
+      var tid = e.props && e.props.targetId;
+      if (!tid) continue;
+      var t = null;
+      for (var j = 0; j < targets.length; j++) if (targets[j].id === tid) { t = targets[j]; break; }
+      if (!t || !t.on) continue;
+      var margin = 8;
+      if (e.props && Number(e.props.coverMargin) > margin) margin = Number(e.props.coverMargin);
+      var x0 = t.x - margin, y0 = t.y - margin, x1 = t.x + t.w + margin, y1 = t.y + t.h + margin;
+      x0 = Math.max(win.x, x0); y0 = Math.max(win.y, y0);
+      x1 = Math.min(win.x + win.w, x1); y1 = Math.min(win.y + win.h, y1);
+      var inside = Number(e.x) <= x0 + 0.01 && Number(e.y) <= y0 + 0.01 &&
+        Number(e.x) + Number(e.w) >= x1 - 0.01 && Number(e.y) + Number(e.h) >= y1 - 0.01;
+      if (!inside) {
+        out.push({
+          code: 'COVER_INCOMPLETE', elementId: e.id, targetId: t.id, margin: margin,
+          message: (e.name || e.id) + ' does not fully cover ' + (t.name || t.id) + ' plus the ' + margin + ' px margin'
+        });
+      }
+    }
+    return out;
+  }
+
+  function paintFrameContrast() {
+    var p = frameEd.working;
+    if (!p) return;
+    var report = Array.isArray(p.contrastReport) && p.contrastReport.length ? p.contrastReport : contrastState.report;
+    report = report || [];
+    var fail = [];
+    for (var i = 0; i < report.length; i++) if (report[i] && !report[i].pass) fail.push(report[i]);
+    var covers = frameCoverWarningsClient(p);
+    var badge = $('frameContrastBadge');
+    if (badge) {
+      if (!report.length) {
+        badge.textContent = 'NO REPORT';
+        badge.className = 'contrast-badge warn';
+      } else if (fail.length) {
+        badge.textContent = fail.length + ' WARNING' + (fail.length === 1 ? '' : 'S');
+        badge.className = 'contrast-badge warn';
+      } else {
+        badge.textContent = 'ALL PASS';
+        badge.className = 'contrast-badge ok';
+      }
+    }
+    setText($('frameContrastSummary'), report.length
+      ? ('Layout report: ' + (report.length - fail.length) + ' / ' + report.length + ' pass · ' +
+        fail.length + ' warning' + (fail.length === 1 ? '' : 's') + ' (warnings never block publish).')
+      : 'No contrast report yet. Save or Refresh report.');
+    var host = $('frameContrastList');
+    if (host) {
+      clear(host);
+      var shown = fail.length ? fail : report.slice(0, 40);
+      for (var k = 0; k < shown.length; k++) {
+        var f = shown[k];
+        var row = el('div', 'contrast-row' + (f.pass ? ' pass' : ' fail'));
+        row.appendChild(el('span', 'contrast-el', (f.element || f.elementId || 'element') + (f.elementId ? ' [' + f.elementId + ']' : '')));
+        row.appendChild(el('span', 'contrast-ratio', Number(f.ratio || 0).toFixed(2) + ':1 / ' + Number(f.threshold || 0).toFixed(1)));
+        row.appendChild(el('span', 'contrast-ink', String(f.ink || '')));
+        var note = f.warning || '';
+        if (f.backing) note += (note ? ' · ' : '') + 'backing plate';
+        if (f.outline) note += (note ? ' · ' : '') + '3px outline';
+        if (f.surface) note += (note ? ' · ' : '') + 'surface ' + f.surface;
+        if (note) row.appendChild(el('span', 'contrast-note', note));
+        host.appendChild(row);
+      }
+      if (!shown.length) host.appendChild(el('p', 'hint', 'All checks pass.'));
+    }
+    var cw = $('frameCoverWarnings');
+    if (cw) {
+      clear(cw);
+      if (covers.length) {
+        cw.appendChild(el('div', 'cover-warn-title', 'COVER_INCOMPLETE (non-blocking)'));
+        for (var c = 0; c < covers.length; c++) {
+          cw.appendChild(el('div', 'cover-warn-row', covers[c].message));
+        }
+      }
+    }
+  }
+
+  function loadContrastReport() {
+    return api('GET', '/api/frame/contrast-report').then(function (data) {
+      data = data || {};
+      contrastState = {
+        total: data.total || 0, pass: data.pass || 0, fail: data.fail || 0,
+        warnings: data.warnings || [], report: data.report || [],
+        coverWarnings: data.coverWarnings || [], rev: data.rev || 0
+      };
+      paintFrameContrast();
+      return data;
+    }).catch(function () { return null; });
+  }
+
+  function paintFrameCovers() {
+    var host = $('frameCoverTargets');
+    if (!host) return;
+    var p = frameEd.working;
+    clear(host);
+    var targets = (p && p.coverTargets) || [];
+    if (!targets.length) {
+      host.appendChild(el('p', 'hint', 'No cover targets yet. Add one to tell the hudCover what to hide.'));
+      return;
+    }
+    var win = frameWindowOf(p);
+    for (var i = 0; i < targets.length; i++) {
+      (function (t) {
+        var row = el('div', 'frame-cover-row');
+        var onBox = el('input');
+        onBox.type = 'checkbox';
+        onBox.checked = t.on !== false;
+        onBox.title = 'Use this cover target';
+        onBox.addEventListener('change', function () { t.on = onBox.checked; paintFrameContrast(); });
+        row.appendChild(onBox);
+        var nameInp = el('input', 'inp');
+        nameInp.type = 'text';
+        nameInp.value = t.name || t.id || '';
+        nameInp.setAttribute('aria-label', 'Cover target name');
+        nameInp.addEventListener('input', function () { t.name = nameInp.value; });
+        row.appendChild(nameInp);
+        var fields = ['x', 'y', 'w', 'h'];
+        for (var k = 0; k < fields.length; k++) {
+          (function (key) {
+            var num = el('input', 'inp');
+            num.type = 'number';
+            num.value = String(Math.round(Number(t[key]) || 0));
+            num.setAttribute('aria-label', 'Cover target ' + key.toUpperCase());
+            num.addEventListener('input', function () {
+              var v = parseFloat(num.value);
+              if (isFinite(v)) {
+                t[key] = v;
+                t.xPct = Math.round((t.x / win.w) * 10000) / 100;
+                t.yPct = Math.round(((t.y - win.y) / win.h) * 10000) / 100;
+                t.wPct = Math.round((t.w / win.w) * 10000) / 100;
+                t.hPct = Math.round((t.h / win.h) * 10000) / 100;
+                setText(pct, Math.round(t.xPct) + '% / ' + Math.round(t.yPct) + '% / ' +
+                  Math.round(t.wPct) + '% / ' + Math.round(t.hPct) + '%');
+                paintFrameContrast();
+              }
+            });
+            row.appendChild(num);
+          })(fields[k]);
+        }
+        t.xPct = Math.round((t.x / win.w) * 10000) / 100;
+        t.yPct = Math.round(((t.y - win.y) / win.h) * 10000) / 100;
+        t.wPct = Math.round((t.w / win.w) * 10000) / 100;
+        t.hPct = Math.round((t.h / win.h) * 10000) / 100;
+        var pct = el('span', 'cover-pct hint', Math.round(t.xPct) + '% / ' + Math.round(t.yPct) + '% / ' +
+          Math.round(t.wPct) + '% / ' + Math.round(t.hPct) + '% of window');
+        row.appendChild(pct);
+        host.appendChild(row);
+      })(targets[i]);
+    }
+  }
+
+  function fitCoverToTargets(p) {
+    if (!p) return false;
+    var els = p.elements || [];
+    var targets = p.coverTargets || [];
+    var win = frameWindowOf(p);
+    var changed = false;
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!e || e.type !== 'hudCover') continue;
+      var tid = e.props && e.props.targetId;
+      var t = null;
+      for (var j = 0; j < targets.length; j++) if (targets[j].id === tid && targets[j].on !== false) { t = targets[j]; break; }
+      if (!t && targets.length) {
+        for (var k = 0; k < targets.length; k++) if (targets[k].on !== false) { t = targets[k]; break; }
+        if (t && e.props) e.props.targetId = t.id;
+      }
+      if (!t) continue;
+      var margin = 8;
+      if (e.props && Number(e.props.coverMargin) > margin) margin = Number(e.props.coverMargin);
+      var x0 = Math.max(win.x, t.x - margin), y0 = Math.max(win.y, t.y - margin);
+      var x1 = Math.min(win.x + win.w, t.x + t.w + margin), y1 = Math.min(win.y + win.h, t.y + t.h + margin);
+      e.x = x0; e.y = y0; e.w = x1 - x0; e.h = y1 - y0;
+      if (e.props && e.props.shape === 'polygon') {
+        var ch = Number(e.props.chamferLeft) > 0 ? Number(e.props.chamferLeft) : 24;
+        e.props.chamferLeft = ch;
+        e.props.points = (x0 + ch) + ',' + y0 + ' ' + x1 + ',' + y0 + ' ' + x1 + ',' + y1 + ' ' +
+          x0 + ',' + y1 + ' ' + x0 + ',' + (y0 + ch);
+      }
+      changed = true;
+    }
+    return changed;
   }
 
   function paintFrameHeads() {
@@ -4659,6 +5126,7 @@ function openSyncModal() {
       if (sel && frameEd.id) sel.value = frameEd.id;
       paintFrameEditor();
       paintFrameMigrations();
+      loadContrastReport();
       frameEd.loaded = true;
       if (calSel && frameEd.presets.length) {
         var first = frameEd.presets[0];
@@ -4714,10 +5182,23 @@ function openSyncModal() {
     on('btnFramePublish', 'click', function (ev) {
       frameWithBusy(ev.currentTarget, function () {
         return saveFrameWorking(ev.currentTarget, true).then(function () {
+          var report = (frameEd.working && frameEd.working.contrastReport) || contrastState.report || [];
+          var fails = report.filter(function (f) { return f && !f.pass; });
+          if (fails.length) {
+            var ok = window.confirm('Publish live with ' + fails.length + ' contrast warning' +
+              (fails.length === 1 ? '' : 's') + '? Warnings never block publishing.');
+            if (!ok) {
+              frameSetStatus('Publish cancelled — ' + fails.length + ' contrast warning(s) remain in the report below.');
+              return null;
+            }
+          }
           return api('POST', '/api/frame/publish', { id: frameEd.id });
-        }).then(function () {
+        }).then(function (res) {
+          if (res === null) return null;
           toast('Frame published live', 'ok');
-          return frameLoadList(frameEd.id).then(function () { return frameLoadWorking(frameEd.id); });
+          return frameLoadList(frameEd.id).then(function () { return frameLoadWorking(frameEd.id); }).then(function () {
+            return loadContrastReport();
+          });
         });
       });
     });
@@ -4764,6 +5245,44 @@ function openSyncModal() {
       applyGeometry();
       frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
     });
+    on('btnFrameFixContrast', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () {
+        return saveFrameWorking(ev.currentTarget, true).then(function () {
+          return loadContrastReport();
+        }).then(function () {
+          frameSetStatus('Contrast fix saved: ink:auto resolved to concrete colors on the working copy.');
+          toast('Contrast engine re-ran and saved', 'ok');
+        });
+      });
+    });
+    on('btnFrameContrastReport', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () { return loadContrastReport(); });
+    });
+    on('btnFrameAddCover', 'click', function () {
+      var p = frameEd.working;
+      if (!p) return;
+      if (!Array.isArray(p.coverTargets)) p.coverTargets = [];
+      var n = p.coverTargets.length + 1;
+      var id = 'cover' + n;
+      while (p.coverTargets.some(function (t) { return t && t.id === id; })) {
+        n++; id = 'cover' + n;
+      }
+      p.coverTargets.push({ id: id, name: 'Cover target ' + n, x: 1432, y: 135, w: 480, h: 80, on: true });
+      paintFrameCovers();
+      paintFrameContrast();
+    });
+    on('btnFrameFitCover', 'click', function (ev) {
+      if (!frameEd.working) return;
+      if (!fitCoverToTargets(frameEd.working)) {
+        toast('No active cover target is linked to the hudCover panel.', 'warn');
+        return;
+      }
+      paintFrameEditor();
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
+    on('btnFrameSaveCovers', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
     on('btnFrameAddZone', 'click', function () {
       var p = frameEd.working;
       if (!p) return;
@@ -4798,8 +5317,29 @@ function openSyncModal() {
       var id = $('frameCalPreset').value;
       for (var i = 0; i < frameEd.presets.length; i++) {
         if (frameEd.presets[i].id === id) {
-          setVal($('frameCalW'), String(frameEd.presets[i].captureW));
-          setVal($('frameCalH'), String(frameEd.presets[i].captureH));
+          var preset = frameEd.presets[i];
+          setVal($('frameCalW'), String(preset.captureW));
+          setVal($('frameCalH'), String(preset.captureH));
+          // Phone presets carry their matching cover target; load it into the
+          // working copy (never saved until the operator saves).
+          if (frameEd.working && Array.isArray(preset.coverTargets) && preset.coverTargets.length) {
+            if (!Array.isArray(frameEd.working.coverTargets)) frameEd.working.coverTargets = [];
+            for (var t = 0; t < preset.coverTargets.length; t++) {
+              var src = preset.coverTargets[t];
+              var copy = { id: src.id, name: src.name, x: src.x, y: src.y, w: src.w, h: src.h, on: src.on !== false };
+              var found = false;
+              for (var w = 0; w < frameEd.working.coverTargets.length; w++) {
+                if (frameEd.working.coverTargets[w].id === copy.id) {
+                  frameEd.working.coverTargets[w] = copy;
+                  found = true;
+                  break;
+                }
+              }
+              if (!found) frameEd.working.coverTargets.push(copy);
+            }
+            paintFrameCovers();
+            paintFrameContrast();
+          }
         }
       }
     });
@@ -4830,6 +5370,29 @@ function openSyncModal() {
       paintFrameZones();
       frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
     });
+    on('btnFrameApplyCover', 'click', function (ev) {
+      var r = frameEd.calResult;
+      if (!r || !frameEd.working) return;
+      var sugg = r.suggestedCoverTargets || [];
+      if (!sugg.length) {
+        toast('No suggested cover target in the analyzer result.', 'warn');
+        return;
+      }
+      if (!Array.isArray(frameEd.working.coverTargets)) frameEd.working.coverTargets = [];
+      for (var i = 0; i < sugg.length; i++) {
+        var src = sugg[i];
+        var copy = { id: src.id, name: src.name, x: src.x, y: src.y, w: src.w, h: src.h, on: src.on !== false };
+        var found = false;
+        for (var j = 0; j < frameEd.working.coverTargets.length; j++) {
+          if (frameEd.working.coverTargets[j].id === copy.id) {
+            frameEd.working.coverTargets[j] = copy; found = true; break;
+          }
+        }
+        if (!found) frameEd.working.coverTargets.push(copy);
+      }
+      paintFrameEditor();
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
   }
 
   function applyFrameHeadsFromUi() {
@@ -4848,6 +5411,466 @@ function openSyncModal() {
         var parts = String(raw).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         e.props.customOrder = parts;
       }
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Live player-head visibility (on air) + hotkeys
+  // ---------------------------------------------------------------------
+  function headsFromStore() {
+    if (store && store.frameHeads && typeof store.frameHeads === 'object') {
+      headsLive.visible = {
+        blue: !!(store.frameHeads.visible && store.frameHeads.visible.blue),
+        red: !!(store.frameHeads.visible && store.frameHeads.visible.red)
+      };
+      headsLive.hideAt = store.frameHeads.hideAt || 0;
+      headsLive.loaded = true;
+      return true;
+    }
+    return false;
+  }
+
+  function renderHeadsLive() {
+    var v = headsLive.visible || {};
+    var status = $('frameHeadsStatus');
+    if (status) {
+      var txt = 'Blue: ' + (v.blue ? 'SHOWN' : 'hidden') + ' · Red: ' + (v.red ? 'SHOWN' : 'hidden');
+      if ((v.blue || v.red) && headsLive.hideAt) {
+        var left = Math.max(0, Math.round((headsLive.hideAt - Date.now()) / 1000));
+        txt += ' · auto-hide in ' + left + 's';
+      }
+      setText(status, txt);
+    }
+    var bb = $('btnHeadsBlue'), br = $('btnHeadsRed'), both = $('btnHeadsBoth');
+    if (bb) { bb.textContent = v.blue ? 'Hide Blue' : 'Show Blue'; bb.classList.toggle('active-on', !!v.blue); }
+    if (br) { br.textContent = v.red ? 'Hide Red' : 'Show Red'; br.classList.toggle('active-on', !!v.red); }
+    if (both) both.textContent = (v.blue && v.red) ? 'Hide both' : 'Show both';
+  }
+
+  function loadHeadsState() {
+    return api('GET', '/api/frame/heads').then(function (data) {
+      if (data && data.visible) {
+        headsLive.visible = { blue: !!data.visible.blue, red: !!data.visible.red };
+        headsLive.hideAt = data.hideAt || 0;
+        headsLive.loaded = true;
+      }
+      renderHeadsLive();
+    }).catch(function () { /* keep defaults */ });
+  }
+
+  function toggleHeadsSide(side) {
+    api('POST', '/api/frame/heads/toggle', { side: side }).then(function (res) {
+      var h = (res && res.heads) || {};
+      if (h.visible) {
+        headsLive.visible = { blue: !!h.visible.blue, red: !!h.visible.red };
+        headsLive.hideAt = h.hideAt || 0;
+      }
+      renderHeadsLive();
+    }).catch(fail);
+  }
+
+  function setHeadsBoth() {
+    var v = headsLive.visible || {};
+    var show = !(v.blue && v.red);
+    api('POST', '/api/frame/heads', { blue: show, red: show }).then(function (res) {
+      var h = (res && res.heads) || {};
+      if (h.visible) {
+        headsLive.visible = { blue: !!h.visible.blue, red: !!h.visible.red };
+        headsLive.hideAt = h.hideAt || 0;
+      }
+      renderHeadsLive();
+    }).catch(fail);
+  }
+
+  function loadHotkeys() {
+    var def = { blue: 'Alt+1', red: 'Alt+2', both: 'Alt+H' };
+    try {
+      var raw = window.localStorage.getItem(HOTKEY_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.blue) def.blue = String(parsed.blue);
+          if (parsed.red) def.red = String(parsed.red);
+          if (parsed.both) def.both = String(parsed.both);
+        }
+      }
+    } catch (e) { /* localStorage unavailable: keep defaults */ }
+    return def;
+  }
+
+  function saveHotkeysFromUi() {
+    var next = {
+      blue: String($('hkBlue').value || '').trim() || 'Alt+1',
+      red: String($('hkRed').value || '').trim() || 'Alt+2',
+      both: String($('hkBoth').value || '').trim() || 'Alt+H'
+    };
+    try {
+      window.localStorage.setItem(HOTKEY_KEY, JSON.stringify(next));
+      toast('Hotkeys saved', 'ok');
+    } catch (e) {
+      toast('Could not save hotkeys in this browser.', 'warn');
+    }
+    setVal($('hkBlue'), next.blue); setVal($('hkRed'), next.red); setVal($('hkBoth'), next.both);
+    return next;
+  }
+
+  function matchHotkey(ev, spec) {
+    var parts = String(spec || '').split('+').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    if (!parts.length) return false;
+    var key = parts[parts.length - 1];
+    var needAlt = parts.indexOf('alt') >= 0, needCtrl = parts.indexOf('ctrl') >= 0 || parts.indexOf('control') >= 0;
+    var needShift = parts.indexOf('shift') >= 0;
+    if (!!ev.altKey !== needAlt || !!ev.ctrlKey !== needCtrl || !!ev.shiftKey !== needShift) return false;
+    if (ev.metaKey) return false;
+    var got = String(ev.key || '').toLowerCase();
+    if (key === 'space') key = ' ';
+    return got === key;
+  }
+
+  function handleHeadHotkey(ev) {
+    var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toLowerCase() : '';
+    var typing = tag === 'input' || tag === 'textarea' || tag === 'select' ||
+      (ev.target && ev.target.isContentEditable);
+    if (typing && !ev.altKey && !ev.ctrlKey && !ev.metaKey) return false;
+    var hk = loadHotkeys();
+    if (matchHotkey(ev, hk.blue)) { ev.preventDefault(); toggleHeadsSide('blue'); return true; }
+    if (matchHotkey(ev, hk.red)) { ev.preventDefault(); toggleHeadsSide('red'); return true; }
+    if (matchHotkey(ev, hk.both)) { ev.preventDefault(); setHeadsBoth(); return true; }
+    return false;
+  }
+
+  // ---------------------------------------------------------------------
+  // Lineup panel (admin Frame -> Player heads)
+  // ---------------------------------------------------------------------
+  function lineupTeamId(team) {
+    var c = String((team && team.code) || '').trim();
+    if (c) return c;
+    var n = String((team && team.name) || '').trim();
+    return n || 'team';
+  }
+
+  function lineupDraftOrder(st, side) {
+    var picks = ((st.draft && st.draft.picks && st.draft.picks[side]) || []).slice();
+    picks.sort(function (a, b) {
+      return (Number(a.slot) || 0) - (Number(b.slot) || 0) || 0;
+    });
+    var used = [false, false, false, false, false], out = [];
+    for (var i = 0; i < picks.length; i++) {
+      var pi = Number(picks[i].playerIndex);
+      if (picks[i].skipped || pi < 0 || pi > 4 || used[pi]) continue;
+      used[pi] = true; out.push(pi);
+    }
+    for (var k = 0; k < 5; k++) if (!used[k]) out.push(k);
+    return out;
+  }
+
+  function lineupLaneOrder(st, side) {
+    var players = (st[side] && st[side].players) || [];
+    var rows = [];
+    for (var i = 0; i < 5; i++) {
+      var role = String((players[i] && players[i].role) || '').toLowerCase();
+      var idx = role.indexOf('exp') === 0 ? 0 : role.indexOf('jungle') === 0 ? 1 : role.indexOf('mid') === 0 ? 2 :
+        role.indexOf('gold') === 0 ? 3 : role.indexOf('roam') === 0 ? 4 : 5;
+      rows.push({ pi: i, idx: idx });
+    }
+    rows.sort(function (a, b) { return a.idx - b.idx || a.pi - b.pi; });
+    return rows.map(function (r) { return r.pi; });
+  }
+
+  function lineupStored(st, side) {
+    var team = st[side] || {};
+    var tid = lineupTeamId(team);
+    var gameNo = st.tournament ? Number(st.tournament.gameNo) || 0 : 0;
+    var list = st.lineups || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].teamId === tid && Number(list[i].gameNo) === gameNo) return list[i];
+    }
+    return { teamId: tid, gameNo: gameNo, mode: 'draft', order: [0, 1, 2, 3, 4] };
+  }
+
+  function lineupPickFor(st, side, pi) {
+    var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
+    for (var i = 0; i < picks.length; i++) {
+      var l = picks[i];
+      if (l && !l.skipped && Number(l.playerIndex) === Number(pi) && l.heroId) return l;
+    }
+    return null;
+  }
+
+  function lineupEffective(st, side, rec) {
+    var mode = rec.mode || 'draft';
+    if (mode === 'player') return [0, 1, 2, 3, 4];
+    if (mode === 'lane') return lineupLaneOrder(st, side);
+    if (mode === 'custom' || mode === 'heroes') {
+      if (Array.isArray(rec.order) && rec.order.length === 5) {
+        if (mode === 'custom') return rec.order.slice();
+        var mapped = [], byPlayer = {};
+        for (var i = 0; i < 5; i++) {
+          var l = lineupPickFor(st, side, i);
+          if (l) byPlayer[Number(l.heroId)] = i;
+        }
+        var ok = true;
+        for (var h = 0; h < 5; h++) {
+          var pi = byPlayer[Number(rec.heroes && rec.heroes[h])];
+          if (pi === undefined) { ok = false; break; }
+          mapped.push(pi);
+        }
+        if (ok) return mapped;
+        return rec.order.slice();
+      }
+    }
+    return lineupDraftOrder(st, side);
+  }
+
+  function lineupKey(st, side, rec) {
+    var picks = ((st.draft && st.draft.picks && st.draft.picks[side]) || []);
+    var sig = picks.map(function (l) { return l ? (l.slot + ':' + l.playerIndex + ':' + (l.heroId || 0)) : ''; }).join(',');
+    return side + '|' + rec.teamId + '|' + rec.gameNo + '|' + (rec.mode || 'draft') + '|' + sig;
+  }
+
+  function lineupSidePickedHeroes(st, side) {
+    var picks = ((st.draft && st.draft.picks && st.draft.picks[side]) || []).slice();
+    picks.sort(function (a, b) { return (Number(a.slot) || 0) - (Number(b.slot) || 0); });
+    var out = [];
+    for (var i = 0; i < picks.length; i++) {
+      var l = picks[i];
+      if (!l || l.skipped || !l.heroId) continue;
+      var exists = false;
+      for (var k = 0; k < out.length; k++) if (Number(out[k].heroId) === Number(l.heroId)) exists = true;
+      if (!exists) out.push(l);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
+  function renderLineup(st) {
+    if (!st || !$('lineupRows')) return;
+    var side = lineupUi.side === 'red' ? 'red' : 'blue';
+    var rec = lineupStored(st, side);
+    var key = lineupKey(st, side, rec);
+    if (lineupUi.key !== key || !lineupUi.draft) {
+      lineupUi.key = key;
+      lineupUi.draft = lineupEffective(st, side, rec);
+      lineupUi.mode = rec.mode || 'draft';
+      var picked = lineupSidePickedHeroes(st, side);
+      lineupUi.heroOrder = picked.map(function (l) { return Number(l.heroId); });
+      while (lineupUi.heroOrder.length < 5) lineupUi.heroOrder.push(0);
+      if (Array.isArray(rec.heroes) && rec.mode === 'heroes' && rec.heroes.length === 5) {
+        var any = false;
+        for (var z = 0; z < 5; z++) if (rec.heroes[z]) any = true;
+        if (any) lineupUi.heroOrder = rec.heroes.map(function (v) { return Number(v) || 0; });
+      }
+    }
+    var modeSel = $('lineupMode');
+    if (modeSel && modeSel.value !== lineupUi.mode) modeSel.value = lineupUi.mode;
+    var bBtn = $('btnLineupBlue'), rBtn = $('btnLineupRed');
+    if (bBtn) bBtn.classList.toggle('active', side === 'blue');
+    if (rBtn) rBtn.classList.toggle('active', side === 'red');
+    var team = st[side] || {};
+    var players = team.players || [];
+    var gameNo = rec.gameNo;
+    setText($('lineupStatus'), sideUpper(side) + ' · ' + (team.name || 'Team') + ' · Game ' + (gameNo < 1 ? 1 : gameNo) +
+      ' · ' + (lineupUi.mode === 'draft' ? 'Draft order' : lineupUi.mode === 'player' ? 'Player number' :
+        lineupUi.mode === 'lane' ? 'Lane order' : lineupUi.mode === 'custom' ? 'Custom drag' : 'By in-game heroes'));
+    var host = $('lineupRows');
+    clear(host);
+    var guides = $('lineupGuides');
+    if (guides && !guides.children.length) {
+      for (var g = 0; g < 5; g++) guides.appendChild(el('div', 'lineup-guide'));
+    }
+    var hiddenOnAir = !(headsLive.visible && headsLive.visible[side]);
+    if (lineupUi.mode === 'heroes') {
+      renderLineupByHeroes(st, side, host, hiddenOnAir);
+      return;
+    }
+    var canDrag = lineupUi.mode === 'custom';
+    for (var row = 0; row < 5; row++) {
+      (function (rowIdx) {
+        var pi = Number(lineupUi.draft[rowIdx]);
+        if (!(pi >= 0 && pi < 5)) pi = rowIdx;
+        var p = players[pi] || {};
+        var line = lineupPickFor(st, side, pi);
+        var hero = line ? store.hero(line.heroId) : null;
+        var elRow = el('div', 'lineup-row');
+        if (canDrag) elRow.setAttribute('draggable', 'true');
+        if (hiddenOnAir) elRow.classList.add('ghost-on-air');
+        elRow.setAttribute('data-pi', String(pi));
+        elRow.appendChild(el('span', 'lineup-grip', canDrag ? '⋮⋮' : '·'));
+        elRow.appendChild(el('span', 'lineup-num', String(rowIdx + 1)));
+        var head = el('div', 'lineup-head');
+        mountThumb(head, p.headImg || p.img || '', '50% 20%', initialsOf(p.name, '?'), 'thumb-fb');
+        // Admin preview always shows the picked-hero badge (even when off on air).
+        if (hero) {
+          var hb = el('span', 'head-badge');
+          var hbi = el('img');
+          var hbUrl = DraftKit.isSafeUrl(store.heroThumb(hero)) ? store.heroThumb(hero) : '';
+          if (hbUrl) { hbi.src = hbUrl; hbi.alt = ''; } else hbi.alt = initialsOf(hero.name, '?');
+          hb.appendChild(hbi);
+          head.appendChild(hb);
+        }
+        elRow.appendChild(head);
+        if (hiddenOnAir) elRow.appendChild(el('span', 'ghost-chip', 'HIDDEN ON AIR'));
+        var who = el('div', 'lineup-who');
+        who.appendChild(el('div', 'lineup-player', p.name || ('Player ' + (pi + 1))));
+        who.appendChild(el('div', 'hint', p.role || '—'));
+        elRow.appendChild(who);
+        var heroBox = el('div', 'lineup-hero');
+        if (hero) {
+          var hav = el('div', 'lineup-hero-av');
+          mountThumb(hav, store.heroThumb(hero), '50% 50%', initialsOf(hero.name, '?'), 'thumb-fb');
+          heroBox.appendChild(hav);
+          heroBox.appendChild(el('span', 'lineup-hero-name', hero.name || 'Hero'));
+        } else {
+          heroBox.appendChild(el('span', 'hint', 'No pick yet'));
+        }
+        elRow.appendChild(heroBox);
+        elRow.addEventListener('dragstart', function (ev) {
+          lineupUi.dragFrom = rowIdx;
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            try { ev.dataTransfer.setData('text/plain', String(rowIdx)); } catch (e) { /* ignore */ }
+          }
+          elRow.classList.add('dragging');
+        });
+        elRow.addEventListener('dragend', function () { elRow.classList.remove('dragging'); });
+        elRow.addEventListener('dragover', function (ev) { ev.preventDefault(); });
+        elRow.addEventListener('drop', function (ev) {
+          ev.preventDefault();
+          var from = lineupUi.dragFrom;
+          if (from === null || from === undefined || from < 0) {
+            var raw = ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '';
+            from = toInt(raw, -1);
+          }
+          if (from < 0 || from > 4 || from === rowIdx) return;
+          var moved = lineupUi.draft.splice(from, 1)[0];
+          lineupUi.draft.splice(rowIdx, 0, moved);
+          lineupUi.mode = 'custom';
+          if (store && store.state) renderLineup(store.state);
+        });
+        host.appendChild(elRow);
+      })(row);
+    }
+  }
+
+  function renderLineupByHeroes(st, side, host, hiddenOnAir) {
+    var picked = lineupSidePickedHeroes(st, side);
+    var byId = {};
+    for (var i = 0; i < picked.length; i++) byId[Number(picked[i].heroId)] = picked[i];
+    for (var row = 0; row < 5; row++) {
+      (function (rowIdx) {
+        var rowEl = el('div', 'lineup-row lineup-row-hero');
+        if (hiddenOnAir) rowEl.classList.add('ghost-on-air');
+        rowEl.appendChild(el('span', 'lineup-grip', '·'));
+        rowEl.appendChild(el('span', 'lineup-num', String(rowIdx + 1)));
+        if (hiddenOnAir) rowEl.appendChild(el('span', 'ghost-chip', 'HIDDEN ON AIR'));
+        var chosen = Number(lineupUi.heroOrder[rowIdx]) || 0;
+        var sel = el('select', 'inp inp-sm lineup-hero-select');
+        sel.setAttribute('aria-label', 'Hero for row ' + (rowIdx + 1));
+        sel.appendChild(makeSeqOption('', picked.length ? 'Choose picked hero…' : 'Draft not complete'));
+        for (var h = 0; h < picked.length; h++) {
+          var hid = Number(picked[h].heroId);
+          var hero = store.hero(hid);
+          var usedElsewhere = false;
+          for (var q = 0; q < 5; q++) if (q !== rowIdx && Number(lineupUi.heroOrder[q]) === hid) usedElsewhere = true;
+          var opt = makeSeqOption(String(hid), (hero && hero.name) || ('Hero ' + hid));
+          if (usedElsewhere) { opt.disabled = true; opt.textContent += ' (used)'; }
+          sel.appendChild(opt);
+        }
+        sel.value = chosen ? String(chosen) : '';
+        sel.addEventListener('change', function () {
+          lineupUi.heroOrder[rowIdx] = toInt(sel.value, 0);
+          if (store && store.state) renderLineup(store.state);
+        });
+        rowEl.appendChild(sel);
+        var hero = chosen ? store.hero(chosen) : null;
+        var heroBox = el('div', 'lineup-hero');
+        if (hero) {
+          var hav = el('div', 'lineup-hero-av');
+          mountThumb(hav, store.heroThumb(hero), '50% 50%', initialsOf(hero.name, '?'), 'thumb-fb');
+          heroBox.appendChild(hav);
+          heroBox.appendChild(el('span', 'lineup-hero-name', hero.name || 'Hero'));
+          var line = byId[chosen];
+          if (line) {
+            var p = ((st[side] && st[side].players) || [])[Number(line.playerIndex)] || {};
+            heroBox.appendChild(el('span', 'hint', ' → ' + (p.name || ('Player ' + (Number(line.playerIndex) + 1)))));
+          }
+        } else {
+          heroBox.appendChild(el('span', 'hint', picked.length < 5 ? 'Waiting for all 5 picks' : 'Pick a hero'));
+        }
+        rowEl.appendChild(heroBox);
+        host.appendChild(rowEl);
+      })(row);
+    }
+  }
+
+  function applyLineup() {
+    if (lineupUi.busy || !store || !store.state) return;
+    var side = lineupUi.side === 'red' ? 'red' : 'blue';
+    var mode = $('lineupMode') ? $('lineupMode').value : 'draft';
+    var btn = $('btnLineupApply');
+    lineupUi.busy = true;
+    setBusy(btn, true);
+    var p;
+    if (mode === 'heroes') {
+      var ids = (lineupUi.heroOrder || []).map(function (v) { return Number(v) || 0; });
+      if (ids.length !== 5 || ids.some(function (v) { return !v; })) {
+        lineupUi.busy = false; setBusy(btn, false);
+        toast('Choose the team’s five picked heroes in row order first.', 'warn');
+        return;
+      }
+      p = api('POST', '/api/lineup/' + side + '/by-heroes', { heroIds: ids });
+    } else {
+      var body = { mode: mode };
+      if (mode === 'custom') body.order = (lineupUi.draft || []).map(function (v) { return Number(v); });
+      p = api('PUT', '/api/lineup/' + side, body);
+    }
+    p.then(function (res) {
+      lineupUi.key = null;
+      toast('Lineup updated', 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store && store.state) { renderLineup(store.state); }
+      });
+    }).catch(function (err) {
+      var msg = err && err.code === 'HERO_NOT_PICKED' ? 'HERO_NOT_PICKED: that hero was not picked by this team.' :
+        err && err.code === 'DRAFT_INCOMPLETE' ? 'DRAFT_INCOMPLETE: lock all five picks for this team first.' :
+          err && err.code === 'INVALID_ORDER' ? 'INVALID_ORDER: choose five distinct heroes.' : null;
+      if (msg) toast(msg, 'err'); else fail(err);
+    }).then(function () {
+      lineupUi.busy = false;
+      setBusy(btn, false);
+    });
+  }
+
+  function copyPreviousLineup() {
+    if (lineupUi.busy || !store || !store.state) return;
+    var side = lineupUi.side === 'red' ? 'red' : 'blue';
+    var btn = $('btnLineupCopyPrev');
+    lineupUi.busy = true;
+    setBusy(btn, true);
+    api('POST', '/api/lineup/' + side + '/copy-previous', {}).then(function (res) {
+      lineupUi.key = null;
+      toast('Copied previous-game lineup', 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store && store.state) renderLineup(store.state);
+      });
+    }).catch(function (err) {
+      if (err && err.code === 'NO_PREVIOUS_LINEUP') toast('No previous-game lineup exists for this team yet.', 'warn');
+      else fail(err);
+    }).then(function () {
+      lineupUi.busy = false;
+      setBusy(btn, false);
+    });
+  }
+
+  function patchBoolSetting(key, val, label) {
+    api('PATCH', '/api/settings', (function () { var o = {}; o[key] = !!val; return o; })()).then(function (res) {
+      toast((label || 'Setting') + (val ? ' ON' : ' OFF'), 'ok');
+      return waitRevision(res && res.revision).then(function () {
+        if (store && store.state) render();
+      });
+    }).catch(function (err) {
+      if (store && store.state) render();
+      fail(err);
     });
   }
 
@@ -4900,7 +5923,56 @@ function openSyncModal() {
 
     on('quickSearch', 'input', function () {
       quickFilter.search = this.value;
+      syncQuickClear();
       if (store && store.state) renderQuick(store.state);
+    });
+    on('quickSearch', 'keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      if (this.value) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setQuickSearch('', true);
+      }
+    });
+    on('quickSearchClear', 'click', function () {
+      setQuickSearch('', true);
+    });
+
+    // --- Live player heads toggles + hotkeys + lineup ---
+    on('btnHeadsBlue', 'click', function () { toggleHeadsSide('blue'); });
+    on('btnHeadsRed', 'click', function () { toggleHeadsSide('red'); });
+    on('btnHeadsBoth', 'click', setHeadsBoth);
+    on('btnSaveHotkeys', 'click', saveHotkeysFromUi);
+    on('btnLineupBlue', 'click', function () {
+      lineupUi.side = 'blue'; lineupUi.key = null;
+      if (store && store.state) renderLineup(store.state);
+    });
+    on('btnLineupRed', 'click', function () {
+      lineupUi.side = 'red'; lineupUi.key = null;
+      if (store && store.state) renderLineup(store.state);
+    });
+    on('lineupMode', 'change', function () {
+      var mode = this.value;
+      if (!store || !store.state) return;
+      var st = store.state, side = lineupUi.side === 'red' ? 'red' : 'blue';
+      lineupUi.mode = mode;
+      if (mode === 'draft') lineupUi.draft = lineupDraftOrder(st, side);
+      else if (mode === 'player') lineupUi.draft = [0, 1, 2, 3, 4];
+      else if (mode === 'lane') lineupUi.draft = lineupLaneOrder(st, side);
+      else if (mode === 'heroes') {
+        var picked = lineupSidePickedHeroes(st, side);
+        lineupUi.heroOrder = picked.map(function (l) { return Number(l.heroId); });
+        while (lineupUi.heroOrder.length < 5) lineupUi.heroOrder.push(0);
+      }
+      renderLineup(st);
+    });
+    on('btnLineupApply', 'click', applyLineup);
+    on('btnLineupCopyPrev', 'click', copyPreviousLineup);
+    on('lineupKeepOrder', 'change', function () {
+      patchBoolSetting('keepLineupOrder', this.checked, 'Keep lineup order');
+    });
+    on('lineupHeroBadge', 'change', function () {
+      patchBoolSetting('showHeroBadge', this.checked, 'Hero badge on air');
     });
 
     // --- Lock confirm dialog ---
@@ -4975,10 +6047,11 @@ function openSyncModal() {
     });
 
     // --- Timer & rules ---
-    var timerInputs = ['setBanTimer', 'setPickTimer', 'setSwapTimer', 'setPrepTimer', 'setOvertimeTimer'];
+    var timerInputs = ['setBanTimer', 'setPickTimer', 'setSwapTimer', 'setPrepTimer', 'setOvertimeTimer', 'setAutoHideHeadsSec'];
     for (var t = 0; t < timerInputs.length; t++) on(timerInputs[t], 'input', markTimerDirty);
     on('setOnTimeout', 'change', markTimerDirty);
-    var timerChecks = ['setAutoAdvance', 'setSoundAlerts', 'setWarnAt10', 'setCritAt5'];
+    var timerChecks = ['setAutoAdvance', 'setSoundAlerts', 'setWarnAt10', 'setCritAt5',
+      'setKeepLineupOrder', 'setResetRoleChipAfterLock', 'setShowHeroBadge', 'setHeadsDefaultVisible', 'setAutoShowHeads'];
     for (var c = 0; c < timerChecks.length; c++) on(timerChecks[c], 'change', markTimerDirty);
     on('btnSaveSettings', 'click', saveSettings);
     on('btnResetSettings', 'click', function () {
@@ -5046,6 +6119,15 @@ function openSyncModal() {
     on('btnAddHero', 'click', function () {
       openHeroModal(null);
     });
+    on('btnPortraitFetchMissing', 'click', function () { startPortraitFetch('missing', []); });
+    on('btnPortraitFetchAll', 'click', function () { startPortraitFetch('all', []); });
+    on('btnPortraitFetchSelected', 'click', function () {
+      var ids = Object.keys(portraitSelected).map(function (k) { return Number(k); });
+      if (!ids.length) { toast('Select heroes first.', 'warn'); return; }
+      startPortraitFetch('selected', ids);
+    });
+    on('portraitForce', 'change', function () { updatePortraitSelectedButton(); });
+    on('portraitOverwriteEdits', 'change', function () { updatePortraitSelectedButton(); });
     on('poolSearch', 'input', function () {
       poolFilter.search = this.value;
       if (store && store.state) renderHeroPool(store.state);
@@ -5186,6 +6268,17 @@ function openSyncModal() {
     document.addEventListener('keydown', function (ev) {
       // The lock dialog handles Escape, Tab (focus trap) and Enter itself.
       if (lockDlg && handleLockDialogKey(ev)) return;
+      if (handleHeadHotkey(ev)) return;
+      var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toLowerCase() : '';
+      var typing = tag === 'input' || tag === 'textarea' || tag === 'select' ||
+        (ev.target && ev.target.isContentEditable);
+      var anyModal = (lockDlg) || !$('confirmModal').hidden || !$('heroModal').hidden ||
+        !$('spellModal').hidden || !$('syncModal').hidden;
+      if (ev.key === '/' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !typing && !anyModal) {
+        ev.preventDefault();
+        focusQuickSearch();
+        return;
+      }
       if (ev.key !== 'Escape') return;
       if (!$('confirmModal').hidden) {
         closeConfirm(false);
@@ -5216,9 +6309,23 @@ function openSyncModal() {
     buildPlayerRows('red');
 
     wireUi();
+    (function () {
+      var hk = loadHotkeys();
+      setVal($('hkBlue'), hk.blue); setVal($('hkRed'), hk.red); setVal($('hkBoth'), hk.both);
+    })();
+    syncQuickClear();
+    loadHeadsState();
 
     store.on('update', function () {
       render();
+    });
+    store.on('frame-heads', function (payload) {
+      if (payload && payload.visible) {
+        headsLive.visible = { blue: !!payload.visible.blue, red: !!payload.visible.red };
+        headsLive.hideAt = payload.hideAt || 0;
+        headsLive.loaded = true;
+      }
+      renderHeadsLive();
     });
     store.on('toast', onServerToast);
     store.on('connection', onConnection);

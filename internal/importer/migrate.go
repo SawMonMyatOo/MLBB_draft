@@ -448,9 +448,21 @@ func (m *migrator) addHero(lh legacyHero) error {
 	h.CropX = clampFloat(lh.CropX, 0, 100)
 	h.CropY = clampFloat(lh.CropY, 0, 100)
 	if lh.Img != "" {
-		if url := m.image(lh.Img, assets.KindHeroPortrait, "hero "+name); url != "" {
+		// Legacy heroes stored a single icon in img. Migrate it to the
+		// avatar slot and leave the portrait empty + missing so overlays
+		// use the avatar fallback and Fetch portraits can fill in art.
+		if url := m.image(lh.Img, assets.KindHeroAvatar, "hero "+name); url != "" {
+			h.Avatar = url
 			h.Img = url
 		}
+		// A legacy img was a small icon, never full portrait art: clear any
+		// seed portrait so the overlay uses the avatar fallback and marks the
+		// art as missing until Fetch portraits fills it.
+		h.Portrait = ""
+	}
+	if h.Portrait == "" {
+		h.PortraitKind = draft.PortraitKindIconFallback
+		h.PortraitMissing = true
 	}
 	m.heroByName[lower] = h
 	if oldID != "" {

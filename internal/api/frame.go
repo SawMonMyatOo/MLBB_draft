@@ -25,6 +25,7 @@ type frameState struct {
 	Working     map[string]frame.Profile `json:"working,omitempty"`
 	Casters     []Caster                 `json:"casters"`
 	CasterShow  CasterShow               `json:"casterShow"`
+	Heads       HeadsState               `json:"heads"`
 	// SkipMigration holds profile ids whose migration was explicitly undone by
 	// an operator. They stay on schema v1 until "Migrate" is run again.
 	SkipMigration map[string]bool `json:"skipMigration,omitempty"`
@@ -76,22 +77,34 @@ func (s *Service) loadFrameState() error {
 	migrated := false
 	for i := range fs.Profiles {
 		if fs.SkipMigration[fs.Profiles[i].ID] {
-			fs.Profiles[i] = frame.NormalizeV1(fs.Profiles[i])
+			if fs.Profiles[i].SchemaVersion == frame.V1SchemaVersion {
+				fs.Profiles[i] = frame.NormalizeV1(fs.Profiles[i])
+			} else {
+				fs.Profiles[i] = frame.NormalizeV2(fs.Profiles[i])
+			}
 			continue
 		}
 		if fs.Profiles[i].SchemaVersion < frame.SchemaVersion {
-			s.backupV1ProfileLocked(fs.Profiles[i])
+			s.backupProfileLocked(fs.Profiles[i])
 			migrated = true
 		}
 		fs.Profiles[i] = frame.Migrate(fs.Profiles[i])
+		frame.SyncCoverTargets(&fs.Profiles[i])
+		frame.ResolveContrast(&fs.Profiles[i])
 	}
 	for id, w := range fs.Working {
 		if fs.SkipMigration[id] {
-			fs.Working[id] = frame.NormalizeV1(w)
+			if w.SchemaVersion == frame.V1SchemaVersion {
+				fs.Working[id] = frame.NormalizeV1(w)
+			} else {
+				fs.Working[id] = frame.NormalizeV2(w)
+			}
 			continue
 		}
 		w = frame.Migrate(w)
 		w.ID = id
+		frame.SyncCoverTargets(&w)
+		frame.ResolveContrast(&w)
 		fs.Working[id] = w
 	}
 	// Validate stored profiles; replace broken ones with the default so a
@@ -151,17 +164,19 @@ func (s *Service) saveFrameLocked() error {
 	return nil
 }
 
-// backupV1ProfileLocked writes DATA_DIR/<id>.v1.json once, before a v1
+// backupProfileLocked writes DATA_DIR/<id>.v<schema>.json once, before a
 // profile is upgraded, so "Undo migration" can restore the original design.
-func (s *Service) backupV1ProfileLocked(p frame.Profile) string {
-	if p.SchemaVersion >= frame.SchemaVersion {
+// v1 profiles keep the historical <id>.v1.json name; v2 profiles use
+// <id>.v2.json.
+func (s *Service) backupProfileLocked(p frame.Profile) string {
+	if p.SchemaVersion >= frame.SchemaVersion || p.SchemaVersion <= 0 {
 		return ""
 	}
 	id := safeFilename(p.ID)
 	if id == "" || id == "profile" {
 		return ""
 	}
-	path := filepath.Join(s.st.Dir(), id+".v1.json")
+	path := filepath.Join(s.st.Dir(), fmt.Sprintf("%s.v%d.json", id, p.SchemaVersion))
 	if _, err := os.Stat(path); err == nil {
 		return path
 	}
@@ -170,10 +185,18 @@ func (s *Service) backupV1ProfileLocked(p frame.Profile) string {
 		return ""
 	}
 	if err := os.WriteFile(path, b, 0o644); err != nil {
-		s.log.Error("backup v1 frame profile", "err", err, "path", path)
+		s.log.Error("backup frame profile", "err", err, "path", path, "schema", p.SchemaVersion)
 		return ""
 	}
 	return path
+}
+
+// backupV1ProfileLocked is kept for callers that explicitly handle v1.
+func (s *Service) backupV1ProfileLocked(p frame.Profile) string {
+	if p.SchemaVersion != frame.V1SchemaVersion {
+		return s.backupProfileLocked(p)
+	}
+	return s.backupProfileLocked(p)
 }
 
 // FrameMigrationBackup describes a saved v1 profile that can be restored.
@@ -202,10 +225,15 @@ func (s *Service) FrameMigrationBackups() []FrameMigrationBackup {
 			continue
 		}
 		name := ent.Name()
-		if !strings.HasSuffix(name, ".v1.json") {
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".v2.json"):
+			id = strings.TrimSuffix(name, ".v2.json")
+		case strings.HasSuffix(name, ".v1.json"):
+			id = strings.TrimSuffix(name, ".v1.json")
+		default:
 			continue
 		}
-		id := strings.TrimSuffix(name, ".v1.json")
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			continue
@@ -239,11 +267,18 @@ func (s *Service) FrameMigrationBackups() []FrameMigrationBackup {
 func (s *Service) FrameUndoMigration(id string) (frame.Profile, error) {
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
-	path := filepath.Join(s.st.Dir(), safeFilename(id)+".v1.json")
 	if safeFilename(id) == "" || safeFilename(id) == "profile" {
 		return frame.Profile{}, fmt.Errorf("%w: migration backup %s", ErrProfileNotFound, id)
 	}
-	b, err := os.ReadFile(path)
+	// Prefer the most recent backup (v2), then the v1 backup.
+	var b []byte
+	var err error
+	for _, name := range []string{safeFilename(id) + ".v2.json", safeFilename(id) + ".v1.json"} {
+		b, err = os.ReadFile(filepath.Join(s.st.Dir(), name))
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return frame.Profile{}, fmt.Errorf("%w: migration backup %s", ErrProfileNotFound, id)
@@ -251,14 +286,18 @@ func (s *Service) FrameUndoMigration(id string) (frame.Profile, error) {
 		return frame.Profile{}, err
 	}
 	p := frame.Profile{}
-	if err := json.Unmarshal(b, &p); err != nil {
-		return frame.Profile{}, fmt.Errorf("%w: corrupt backup: %v", frame.ErrInvalid, err)
+	if json.Unmarshal(b, &p) != nil {
+		return frame.Profile{}, fmt.Errorf("%w: corrupt backup", frame.ErrInvalid)
 	}
 	p.ID = id
-	if p.SchemaVersion == 0 || p.SchemaVersion > frame.PreviousSchemaVersion {
+	if p.SchemaVersion <= 0 || p.SchemaVersion > frame.PreviousSchemaVersion {
 		p.SchemaVersion = frame.PreviousSchemaVersion
 	}
-	p = frame.NormalizeV1(p)
+	if p.SchemaVersion == frame.V1SchemaVersion {
+		p = frame.NormalizeV1(p)
+	} else {
+		p = frame.NormalizeV2(p)
+	}
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
@@ -293,6 +332,8 @@ func (s *Service) FrameMigrateProfile(id string) (frame.Profile, error) {
 	s.backupV1ProfileLocked(s.frame.Profiles[i])
 	p := frame.Migrate(s.frame.Profiles[i])
 	p.ID = id
+	frame.SyncCoverTargets(&p)
+	frame.ResolveContrast(&p)
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
@@ -313,6 +354,8 @@ func (s *Service) FrameCalibrationData() map[string]any {
 		"presets":          frame.CapturePresets(),
 		"frame":            p.Frame,
 		"protectedZones":   p.Protected,
+		"coverTargets":     p.CoverTargets,
+		"defaultCover":     frame.DefaultCoverTargets(),
 		"trimPresets":      frame.DefaultTrimPresets(),
 		"trimContrastWarn": frame.TrimContrastWarning(p.Theme),
 	}
@@ -351,6 +394,7 @@ func (s *Service) framePayloadLocked() map[string]any {
 	}
 	shown := s.shownCastersLocked(now)
 	show := s.publicCasterShowLocked(now, len(shown) > 0)
+	st := s.Read()
 	return map[string]any{
 		"rev":         s.frame.Rev,
 		"profile":     p,
@@ -359,6 +403,9 @@ func (s *Service) framePayloadLocked() map[string]any {
 		"activeId":    s.frame.ActiveID,
 		"casters":     shown,
 		"casterShow":  show,
+		"heads":       s.headsPayloadLocked(now),
+		"lineups":     LineupsView(st),
+		"heroBadge":   st.Settings.ShowHeroBadge,
 	}
 }
 
@@ -391,8 +438,9 @@ func (s *Service) frameChangedLocked(broadcast bool) {
 // FrameRead returns the public payload of the live frame.
 func (s *Service) FrameRead() map[string]any {
 	s.frameMu.Lock()
-	defer s.frameMu.Unlock()
-	return s.framePayloadLocked()
+	p := s.framePayloadLocked()
+	s.frameMu.Unlock()
+	return p
 }
 
 // FrameProfiles lists profile summaries.
@@ -498,8 +546,10 @@ func (s *Service) FrameActiveID() string {
 func (s *Service) FrameCreateProfile(p frame.Profile) (frame.Profile, error) {
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
-	s.backupV1ProfileLocked(p)
+	s.backupProfileLocked(p)
 	p = frame.Migrate(p)
+	frame.SyncCoverTargets(&p)
+	frame.ResolveContrast(&p)
 	if strings.TrimSpace(p.ID) == "" {
 		p.ID = newProfileID(s.frame)
 	}
@@ -526,11 +576,13 @@ func (s *Service) FrameUpdateProfile(id string, p frame.Profile) (frame.Profile,
 	}
 	p.ID = id
 	if p.SchemaVersion < frame.SchemaVersion {
-		s.backupV1ProfileLocked(p)
+		s.backupProfileLocked(p)
 	} else if s.frame.Profiles[i].SchemaVersion < frame.SchemaVersion {
-		s.backupV1ProfileLocked(s.frame.Profiles[i])
+		s.backupProfileLocked(s.frame.Profiles[i])
 	}
 	p = frame.Migrate(p)
+	frame.SyncCoverTargets(&p)
+	frame.ResolveContrast(&p)
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
@@ -638,9 +690,11 @@ func (s *Service) FrameImport(raw []byte) (frame.Profile, error) {
 		p.ID = newProfileID(s.frame)
 	}
 	if p.SchemaVersion < frame.SchemaVersion {
-		s.backupV1ProfileLocked(p)
+		s.backupProfileLocked(p)
 	}
 	p.SchemaVersion = frame.SchemaVersion
+	frame.SyncCoverTargets(&p)
+	frame.ResolveContrast(&p)
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
@@ -671,6 +725,8 @@ func (s *Service) FramePutWorking(p frame.Profile) (int64, error) {
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
 	p = frame.Migrate(p)
+	frame.SyncCoverTargets(&p)
+	frame.ResolveContrast(&p)
 	if err := frame.Validate(p); err != nil {
 		return s.frame.Rev, err
 	}
@@ -707,6 +763,8 @@ func (s *Service) FramePublish(id string) (map[string]any, error) {
 		return nil, fmt.Errorf("%w for %s", ErrNoWorkingCopy, id)
 	}
 	w.ID = id
+	frame.SyncCoverTargets(&w)
+	frame.ResolveContrast(&w)
 	if err := frame.Validate(w); err != nil {
 		return nil, err
 	}

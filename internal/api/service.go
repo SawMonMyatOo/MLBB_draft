@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mlbb-draft/internal/assets"
@@ -106,6 +107,14 @@ type Service struct {
 	mediaMu   sync.Mutex
 	media     mediaState
 	lastGameN int
+	// autoHideHeads is an atomic mirror of Settings.AutoHideHeadsSec so
+	// frameMu holders can start the auto-hide timer without taking s.mu.
+	autoHideHeads   atomic.Int64
+	portraitMu      sync.Mutex
+	portraitRunning bool
+	lastDraftStatus string
+	lastDraftLocks  int
+	lastGameRaw     int
 }
 
 // settingsSchemaVersion is the current layout of the persisted settings. It
@@ -186,6 +195,10 @@ func NewServiceWith(ctx context.Context, cfg ServiceConfig, onReady func(*Servic
 	eng.Recover(time.Now())
 	s.eng = eng
 	s.lastGameN = state.Tournament.DisplayGameNumber()
+	s.lastGameRaw = state.Tournament.GameNumber()
+	s.lastDraftStatus = state.Draft.Status
+	s.lastDraftLocks = stateLockCount(state)
+	s.autoHideHeads.Store(int64(state.Settings.AutoHideHeadsSec))
 	if err := s.loadMediaLibrary(); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -409,11 +422,33 @@ func (s *Service) commitStateLocked(st draft.State) {
 	// DisplayGameNumber (0 and 1 both mean game 1 on stage) keeps Reset from
 	// looking like a game change while Next Game advancing the plate still
 	// triggers it. A deciding game keeps the plate, so it does not trigger.
+	gameChanged := false
 	if gameNo := st.Tournament.DisplayGameNumber(); gameNo != s.lastGameN {
 		prev := s.lastGameN
 		s.lastGameN = gameNo
+		gameChanged = true
 		s.autoShowCastersOnGameChange(prev, gameNo)
 	}
+	rawChanged := st.Tournament.GameNumber() != s.lastGameRaw
+	locks := stateLockCount(st)
+	reset := st.Draft.Status == draft.StatusIdle && st.Draft.Step < 0 &&
+		(s.lastDraftStatus != draft.StatusIdle || s.lastDraftLocks > 0)
+	s.lastGameRaw = st.Tournament.GameNumber()
+	s.lastDraftStatus = st.Draft.Status
+	s.lastDraftLocks = locks
+	s.autoHideHeads.Store(int64(st.Settings.AutoHideHeadsSec))
+	if gameChanged || rawChanged || reset {
+		autoShow := st.Settings.AutoShowHeadsOnGameChange && (gameChanged || rawChanged)
+		s.resetHeadsOnLifecycle(st.Settings.HeadsDefaultVisible, autoShow, st.Settings.AutoHideHeadsSec)
+	}
+}
+
+func stateLockCount(st draft.State) int {
+	n := 0
+	for _, side := range []string{draft.SideBlue, draft.SideRed} {
+		n += len(st.Draft.Bans[side]) + len(st.Draft.Picks[side])
+	}
+	return n
 }
 
 func (s *Service) toastLocked(revision int64, msg string) {
@@ -454,7 +489,17 @@ func (s *Service) run(ctx context.Context) {
 		var timer *time.Timer
 		var timerC <-chan time.Time
 		if d, ok := s.nextDeadline(); ok {
+			if hd, hok := s.nextHeadsDeadline(); hok && hd.Before(d) {
+				d = hd
+			}
 			wait := time.Until(d)
+			if wait < 0 {
+				wait = 0
+			}
+			timer = time.NewTimer(wait)
+			timerC = timer.C
+		} else if hd, hok := s.nextHeadsDeadline(); hok {
+			wait := time.Until(hd)
 			if wait < 0 {
 				wait = 0
 			}
@@ -477,6 +522,7 @@ func (s *Service) run(ctx context.Context) {
 			stop()
 		case <-timerC:
 			s.tick()
+			s.tickHeads(time.Now())
 		}
 	}
 }
@@ -547,6 +593,10 @@ func (s *Service) RestoreBackup(r io.ReaderAt, size int64) error {
 	s.eng = eng
 	after := s.eng.Snapshot()
 	s.lastGameN = after.Tournament.DisplayGameNumber()
+	s.lastGameRaw = after.Tournament.GameNumber()
+	s.lastDraftStatus = after.Draft.Status
+	s.lastDraftLocks = stateLockCount(after)
+	s.autoHideHeads.Store(int64(after.Settings.AutoHideHeadsSec))
 	if err := s.st.SaveState(after); err != nil {
 		return err
 	}
@@ -716,6 +766,17 @@ func (s *Service) saveHero(h draft.Hero, create bool) (draft.Hero, error) {
 		if h.Img == "" {
 			h.Img = before.Img
 		}
+		h.PortraitKind = before.PortraitKind
+		h.PortraitMissing = before.PortraitMissing
+		if strings.TrimSpace(h.Portrait) != strings.TrimSpace(before.Portrait) {
+			if strings.TrimSpace(h.Portrait) != "" {
+				h.PortraitKind = draft.PortraitKindManual
+				h.PortraitMissing = false
+			} else {
+				h.PortraitKind = draft.PortraitKindIconFallback
+				h.PortraitMissing = true
+			}
+		}
 		h.LegacyID = before.LegacyID
 		h.RemoteID = before.RemoteID
 		h.Info = before.Info
@@ -725,6 +786,10 @@ func (s *Service) saveHero(h draft.Hero, create bool) (draft.Hero, error) {
 		if create {
 			h.NeedsTier = false
 		}
+	}
+	if create && strings.TrimSpace(h.Portrait) != "" && h.PortraitKind == "" {
+		h.PortraitKind = draft.PortraitKindManual
+		h.PortraitMissing = false
 	}
 	normalizeHeroImages(&h)
 	if h.NeedsTier && (create || before.Tier != h.Tier) {

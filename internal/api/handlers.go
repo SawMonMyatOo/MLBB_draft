@@ -39,7 +39,12 @@ func (s *Server) cmdResume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cmdReset(w http.ResponseWriter, r *http.Request) {
-	s.runCommand(w, func(e *draft.Engine) error { return e.Reset() })
+	if err := s.svc.Do(func(e *draft.Engine) error { return e.Reset() }); err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	s.svc.ResetHeadsForReset()
+	s.writeOK(w)
 }
 
 func (s *Server) cmdUndo(w http.ResponseWriter, r *http.Request) {
@@ -163,11 +168,17 @@ type settingsPatch struct {
 	HeroSortOrder   *string `json:"heroSortOrder"`
 	// "Show on stream" group (section D). Pointer bools so an explicit
 	// false is distinguishable from an omitted key.
-	ShowTimer          *bool `json:"showTimer"`
-	ShowActionLabel    *bool `json:"showActionLabel"`
-	ShowTournamentBar  *bool `json:"showTournamentBar"`
-	ShowScores         *bool `json:"showScores"`
-	ShowPauseIndicator *bool `json:"showPauseIndicator"`
+	ShowTimer                 *bool `json:"showTimer"`
+	ShowActionLabel           *bool `json:"showActionLabel"`
+	ShowTournamentBar         *bool `json:"showTournamentBar"`
+	ShowScores                *bool `json:"showScores"`
+	ShowPauseIndicator        *bool `json:"showPauseIndicator"`
+	ShowHeroBadge             *bool `json:"showHeroBadge"`
+	HeadsDefaultVisible       *bool `json:"headsDefaultVisible"`
+	KeepLineupOrder           *bool `json:"keepLineupOrder"`
+	ResetRoleChipAfterLock    *bool `json:"resetRoleChipAfterLock"`
+	AutoHideHeadsSec          *int  `json:"autoHideHeadsSec"`
+	AutoShowHeadsOnGameChange *bool `json:"autoShowHeadsOnGameChange"`
 }
 
 func (p settingsPatch) apply(st *draft.Settings) {
@@ -206,6 +217,18 @@ func (p settingsPatch) apply(st *draft.Settings) {
 	setBool(&st.ShowTournamentBar, p.ShowTournamentBar)
 	setBool(&st.ShowScores, p.ShowScores)
 	setBool(&st.ShowPauseIndicator, p.ShowPauseIndicator)
+	setBool(&st.ShowHeroBadge, p.ShowHeroBadge)
+	setBool(&st.HeadsDefaultVisible, p.HeadsDefaultVisible)
+	setBool(&st.KeepLineupOrder, p.KeepLineupOrder)
+	setBool(&st.ResetRoleChipAfterLock, p.ResetRoleChipAfterLock)
+	setBool(&st.AutoShowHeadsOnGameChange, p.AutoShowHeadsOnGameChange)
+	if p.AutoHideHeadsSec != nil {
+		if *p.AutoHideHeadsSec < 0 {
+			st.AutoHideHeadsSec = 0
+		} else {
+			st.AutoHideHeadsSec = *p.AutoHideHeadsSec
+		}
+	}
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {

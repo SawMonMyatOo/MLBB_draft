@@ -9,12 +9,13 @@ import (
 // calibration analyzer. Coordinates are capture pixels; the window is always
 // the full 1920-wide transparent cutout on the 1920x1080 canvas.
 type CapturePreset struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	CaptureW     float64 `json:"captureW"`
-	CaptureH     float64 `json:"captureH"`
-	TopHeight    float64 `json:"topHeight"`
-	BottomHeight float64 `json:"bottomHeight"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	CaptureW     float64       `json:"captureW"`
+	CaptureH     float64       `json:"captureH"`
+	TopHeight    float64       `json:"topHeight"`
+	BottomHeight float64       `json:"bottomHeight"`
+	CoverTargets []CoverTarget `json:"coverTargets,omitempty"`
 }
 
 // CapturePresets lists the built-in reference captures.
@@ -27,6 +28,7 @@ func CapturePresets() []CapturePreset {
 			CaptureH:     1080,
 			TopHeight:    DefaultFrameSettings().TopHeight,
 			BottomHeight: DefaultFrameSettings().BottomHeight,
+			CoverTargets: DefaultCoverTargets(),
 		},
 	}
 }
@@ -73,6 +75,7 @@ type CalibrationResult struct {
 	Frame                   FrameSettings   `json:"frame"`
 	OBS                     OBSPlacement    `json:"obs"`
 	SuggestedProtectedZones []ProtectedZone `json:"suggestedProtectedZones"`
+	SuggestedCoverTargets   []CoverTarget   `json:"suggestedCoverTargets"`
 	Applied                 bool            `json:"applied"`
 }
 
@@ -170,12 +173,29 @@ func AnalyzeCapture(req AnalyzeRequest) (CalibrationResult, error) {
 			On: true,
 		})
 	}
+	// The template-matched button cluster supplies a suggested cover target,
+	// mapped into the calibrated window using the same scale as the zones.
+	coverTargets := make([]CoverTarget, 0, len(DefaultCoverTargets()))
+	for _, t := range DefaultCoverTargets() {
+		sx := win.W / CanvasWidth
+		sy := win.H / defWinH
+		ty := win.Y + (t.Y-defWinY)*sy
+		if t.Y == defWinY {
+			ty = win.Y
+		}
+		coverTargets = append(coverTargets, CoverTarget{
+			ID: t.ID, Name: t.Name,
+			X: math.Round(t.X * sx), Y: math.Round(ty),
+			W: math.Round(t.W * sx), H: math.Round(t.H * sy), On: true,
+		})
+	}
 	return CalibrationResult{
 		Preset:                  req.Preset,
 		Window:                  win,
 		Frame:                   FrameSettings{TopHeight: top, BottomHeight: bot, LinkBottom: link},
 		OBS:                     obs,
 		SuggestedProtectedZones: zones,
+		SuggestedCoverTargets:   coverTargets,
 		Applied:                 false,
 	}, nil
 }

@@ -88,8 +88,12 @@ func TestOptimizeFitsEveryKindLimit(t *testing.T) {
 			if err != nil {
 				t.Fatalf("optimize: %v", err)
 			}
-			if len(res.Bytes) > lim.TargetBytes {
-				t.Errorf("%s output is %d bytes; target is %d", kind, len(res.Bytes), lim.TargetBytes)
+			target := lim.TargetBytes
+			if lim.AlphaTargetBytes > 0 && !isOpaqueImageBytes(res.Bytes) {
+				target = lim.AlphaTargetBytes
+			}
+			if len(res.Bytes) > target {
+				t.Errorf("%s output is %d bytes; target is %d", kind, len(res.Bytes), target)
 			}
 			if lim.WidthOnly {
 				if res.Width > lim.MaxW {
@@ -442,4 +446,12 @@ func mustResolve(t *testing.T, st *Store, url string) string {
 		t.Fatalf("%s does not resolve", url)
 	}
 	return p
+}
+
+func isOpaqueImageBytes(b []byte) bool {
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return true
+	}
+	return !hasTransparentPixels(img)
 }

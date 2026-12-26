@@ -222,7 +222,8 @@ func (s *Server) handleFramePutWorking(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err, s.log)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rev": rev})
+	warnings := frame.CoverWarnings(p)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rev": rev, "warnings": warnings})
 }
 
 // handleFrameDiscardWorking implements DELETE /api/frame/working?id=.
@@ -247,12 +248,32 @@ func (s *Server) handleFramePublish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	payload, err := s.svc.FramePublish(strings.TrimSpace(req.ID))
+	id := strings.TrimSpace(req.ID)
+	warnings := []frame.CoverWarning{}
+	if wp, _, werr := s.svc.FrameWorking(id); werr == nil {
+		warnings = frame.CoverWarnings(wp)
+	}
+	payload, err := s.svc.FramePublish(id)
 	if err != nil {
 		writeServiceError(w, err, s.log)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "frame": payload})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "frame": payload, "warnings": warnings})
+}
+
+// handleFrameContrastReport implements GET /api/frame/contrast-report: the
+// deterministic contrast report of the active live profile plus non-blocking
+// cover warnings. Admin-only because it exposes operator warnings.
+func (s *Server) handleFrameContrastReport(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.svc.FrameProfile(s.svc.FrameActiveID())
+	if !ok {
+		writeError(w, http.StatusNotFound, "PROFILE_NOT_FOUND", "active profile not found")
+		return
+	}
+	out := frame.ContrastSummary(p)
+	out["coverWarnings"] = frame.CoverWarnings(p)
+	out["rev"] = s.svc.FrameRev()
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleFrameTestPattern implements POST /api/frame/testpattern {on: bool}.
@@ -808,4 +829,94 @@ func queryInt(r *http.Request, key string, def int) int {
 		return def
 	}
 	return n
+}
+
+// --- Frame heads & lineups -------------------------------------------------
+
+func (s *Server) handleFrameHeads(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.svc.FrameHeads())
+}
+
+func (s *Server) handleFrameHeadsSet(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		Blue *bool `json:"blue"`
+		Red  *bool `json:"red"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Blue == nil && req.Red == nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "blue or red is required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "heads": s.svc.FrameSetHeads(req.Blue, req.Red)})
+}
+
+func (s *Server) handleFrameHeadsToggle(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		Side string `json:"side"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	out, err := s.svc.FrameToggleHeads(req.Side)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "heads": out})
+}
+
+func (s *Server) handleLineupPut(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	req := struct {
+		Mode             string `json:"mode"`
+		Order            []int  `json:"order"`
+		CopyPrevious     bool   `json:"copyPrevious"`
+		CopyFromPrevious bool   `json:"copyFromPrevious"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	var order [5]int
+	hasOrder := req.Order != nil
+	if hasOrder {
+		if len(req.Order) != 5 {
+			writeError(w, http.StatusBadRequest, "INVALID_ORDER", "order must be a permutation of [0,1,2,3,4]")
+			return
+		}
+		copy(order[:], req.Order)
+	}
+	copyPrev := req.CopyPrevious || req.CopyFromPrevious
+	out, err := s.svc.LineupSet(side, req.Mode, order, hasOrder, copyPrev)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleLineupByHeroes(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	req := struct {
+		HeroIDs []int `json:"heroIds"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	out, err := s.svc.LineupByHeroes(side, req.HeroIDs)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleLineupCopyPrevious(w http.ResponseWriter, r *http.Request) {
+	out, err := s.svc.LineupCopyPrevious(r.PathValue("side"))
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

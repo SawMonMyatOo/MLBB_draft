@@ -126,6 +126,12 @@ func (s *Store) StoreResult(res Result) (string, error) {
 		return urlPath, nil
 	}
 	if err := writeAtomic(full, res.Bytes); err != nil {
+		// Content-addressed: a concurrent writer may have stored the exact
+		// same bytes first (on Windows the rename then fails). Treat the
+		// existing file as success when it is present.
+		if info, statErr := os.Stat(full); statErr == nil && info.Size() == int64(len(res.Bytes)) {
+			return urlPath, nil
+		}
 		return "", err
 	}
 	return urlPath, nil

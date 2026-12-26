@@ -69,6 +69,7 @@ options = options || {};
 this.url = options.url || '/api/events';
 this.state = null;
 this.frame = null;
+this.frameHeads = null;
 this.heroes = [];
 this.spells = [];
 this.connected = false;
@@ -269,6 +270,13 @@ var payload = parseJSON(ev.data);
 if (!payload || typeof payload !== 'object' || !payload.profile) return;
 self.frame = payload;
 self._emit('frame', payload);
+});
+// Small player-head visibility event: {seq, visible:{blue,red}, instant, hideAt}.
+listen('frame-heads', function (ev) {
+var payload = parseJSON(ev.data);
+if (!payload || typeof payload !== 'object') return;
+self.frameHeads = payload;
+self._emit('frame-heads', payload);
 });
 };
 Store.prototype._applyState = function (st) {

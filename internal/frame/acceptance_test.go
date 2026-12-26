@@ -181,8 +181,8 @@ func TestMigrationV1ToV2AndNormalizeV1Back(t *testing.T) {
 	}
 	// Undo helper returns a validated schema v1 profile close to the original.
 	back := NormalizeV1(migrated)
-	if back.SchemaVersion != PreviousSchemaVersion {
-		t.Fatalf("undo schema = %d", back.SchemaVersion)
+	if back.SchemaVersion != V1SchemaVersion {
+		t.Fatalf("undo schema = %d (want %d)", back.SchemaVersion, V1SchemaVersion)
 	}
 	if err := Validate(back); err != nil {
 		t.Fatalf("normalized v1 invalid: %v", err)
@@ -253,7 +253,7 @@ func TestNoCoverCompositeMatchesReferenceCapture(t *testing.T) {
 	// belongs to an allowed element class, and nothing may paint below the
 	// window bottom (there is no bottom-frame art by default).
 	allowedOverWindow := map[string]bool{
-		TypePlayerHeads: true, TypeLowerThird: true, TypeMinimapFrame: true,
+		TypePlayerHeads: true, TypeLowerThird: true, TypeMinimapFrame: true, TypeHUDCover: true,
 	}
 	for yi := 0; yi < CanvasHeight; yi++ {
 		for xi := 0; xi < CanvasWidth; xi++ {

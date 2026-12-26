@@ -169,6 +169,11 @@
     .cast-photo { display: flex; align-items: center; justify-content: center; overflow: hidden; }
     .cast-role { line-height: 1.15; }
     .txt-in { display: block; width: 100%; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+    .cast-label { display: inline-flex; align-items: center; justify-content: center; line-height: 1; white-space: nowrap; }
+    .head-row { position: relative; }
+    .head-badge { position: absolute; right: 3px; bottom: 3px; width: 38%; height: 38%; border-radius: 50%; overflow: hidden; border: 1.5px solid rgba(255,255,255,.9); background: rgba(8,16,24,.85); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+    .head-badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hud-cover { pointer-events: none; }
   </style>
 </head>
 
@@ -180,931 +185,1091 @@
   </div>
   <script src="/static/store.js"></script>
   <script>
-    (function () {
-      'use strict';
-      var W = 1920, H = 1080, SVGNS = 'http://www.w3.org/2000/svg';
-      var stage = document.getElementById('stage');
-      var root = document.getElementById('root');
-      var store = new DraftKit.Store();
-      var payload = null, state = null, fontsReady = false, queued = false, painted = false;
-      var lastRev = -1, lastGameKey = '', prepSeq = 0, casterTimer = 0, uid = 0, prevConn = false;
-      var images = {}, headKeys = {}, lastScores = { blue: -1, red: -1 }, winAnim = { blue: -1, red: -1 };
-
-      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-      function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
-      function el(tag, cls, text) {
-        var n = document.createElement(tag);
-        if (cls) n.className = cls;
-        if (text !== undefined && text !== null) n.textContent = String(text);
-        return n;
-      }
-      function svg(tag, attrs) {
-        var n = document.createElementNS(SVGNS, tag);
-        if (attrs) for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, String(attrs[k]));
-        return n;
-      }
-      function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
-      function hexColor(v) { return typeof v === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v.trim()) ? v.trim() : ''; }
-      function theme(prof, v) {
-        if (v === undefined || v === null) return '';
-        var s = String(v), t = (prof && prof.theme) || {};
-        if (s.indexOf('{theme.') < 0) return s;
-        return s.replace(/\{theme\.([A-Za-z0-9_]+)\}/g, function (m, k) { return t[k] !== undefined ? String(t[k]) : ''; });
-      }
-      function cssColor(prof, v, fb) { var s = theme(prof, v); return s || fb || 'transparent'; }
-      function fstack(f) {
-        var fam = String(f || 'Chakra Petch').replace(/["']/g, '');
-        return '"' + fam + '", "Chakra Petch", "Noto Sans Myanmar", sans-serif';
-      }
-      function displayGame(t) {
-        var n = Number(t && t.gameNo);
-        if (!isFinite(n) || n < 0) n = 1;
-        n = Math.floor(n);
-        return n < 1 ? 1 : n;
-      }
-      function winsNeeded(bo) {
-        bo = Number(bo);
-        return (bo === 1 || bo === 3 || bo === 5 || bo === 7) ? Math.floor(bo / 2) + 1 : 3;
-      }
-      function activeCasters() {
-        var sh = (payload && payload.casterShow) || {}, i, out = [];
-        if (!sh.visible) return out;
-        if (sh.hideAt && Date.now() >= sh.hideAt) return out;
-        var list = (payload && payload.casters) || [];
-        for (i = 0; i < list.length; i++) if (list[i] && list[i].visible !== false) out.push(list[i]);
-        return out;
-      }
-      function tokenData(prof) {
-        var t = (state && state.tournament) || {}, b = (state && state.blue) || {}, r = (state && state.red) || {};
-        var cs = activeCasters(), ct = [], i;
-        for (i = 0; i < cs.length; i++) ct.push({ name: cs[i].name || '', role: cs[i].role || '' });
-        return {
-          blue: { name: b.name || '', code: b.code || '', score: Number(b.score) || 0 },
-          red: { name: r.name || '', code: r.code || '', score: Number(r.score) || 0 },
-          game: displayGame(t), bo: Number(t.bestOf) || 1, stage: t.stage || '', tournament: t.name || '',
-          season: t.season || '', date: t.date || '', casters: ct, theme: (prof && prof.theme) || {}
-        };
-      }
-      function resolveToken(key, tok) {
-        if (key.indexOf('theme.') === 0) return tok.theme[key.slice(6)] || '';
-        if (key === 'game' || key === 'bo' || key === 'stage' || key === 'tournament' || key === 'season' || key === 'date') {
-          return String(tok[key] === undefined ? '' : tok[key]);
-        }
-        var p = key.split('.');
-        if (p.length === 2 && (p[0] === 'blue' || p[0] === 'red') && (p[1] === 'name' || p[1] === 'code' || p[1] === 'score')) return String(tok[p[0]][p[1]]);
-        if (p.length === 3 && p[0] === 'caster' && (p[2] === 'name' || p[2] === 'role')) {
-          var c = tok.casters[(parseInt(p[1], 10) || 0) - 1];
-          return c ? String(c[p[2]] || '') : '';
-        }
-        return '';
-      }
-      // Empty tokens drop together with their separators ("{tournament} · {season}" -> "UCSM").
-      function resolve(tpl, tok) {
-        var raw = String(tpl === undefined || tpl === null ? '' : tpl);
-        var parts = raw.split(/(\s*(?:·|•|\/|\||,|–|—|-|\bvs\.?\b)\s*)/g), out = '', pending = '', i;
-        for (i = 0; i < parts.length; i++) {
-          if (i % 2 === 1) { pending = parts[i]; continue; }
-          var val = parts[i].replace(/\{([A-Za-z0-9_.]+)\}/g, function (m, key) { return resolveToken(key, tok); });
-          if (val.trim() !== '') {
-            if (out !== '' && pending) out += pending;
-            out += val;
-            pending = '';
-          }
-        }
-        return out.trim();
-      }
-      function relLum(hex) {
-        var h = hexColor(hex);
-        if (!h) return null;
-        if (h.length === 4) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
-        var ch = function (i) {
-          var c = parseInt(h.substr(i, 2), 16) / 255;
-          return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-        };
-        return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
-      }
-      function contrast(a, b) {
-        var l1 = relLum(a), l2 = relLum(b);
-        if (l1 === null || l2 === null) return 0;
-        if (l1 < l2) { var t = l1; l1 = l2; l2 = t; }
-        return (l1 + 0.05) / (l2 + 0.05);
-      }
-      function autoContrast(prof, color, bg, minRatio) {
-        var fg = theme(prof, color), bgc = theme(prof, bg), c = contrast(fg, bgc);
-        if (c >= (minRatio || 3)) return fg;
-        return contrast('#111318', bgc) >= contrast('#F3F8FB', bgc) ? '#111318' : '#F3F8FB';
-      }
-      function isMyanmar(s) { return /[\u1000-\u109F\uA9E0-\uA9FE\uAA60-\uAA7F\u116D0-\u116E3]/.test(String(s || '')); }
-
-      // ---- Media Library URLs + image preload/decode ----------------------
-      function mediaUrl(id) {
-        var m = payload && payload.media && payload.media[id];
-        return m && DraftKit.isSafeUrl(m.url) ? m.url : '';
-      }
-      function slotMedia(key) {
-        var list = (payload && payload.profile && payload.profile.branding) || [], i;
-        for (i = 0; i < list.length; i++) if (list[i].key === key) return list[i].mediaId || '';
-        return '';
-      }
-      function teamLogo(side) {
-        var t = (state && state[side]) || {};
-        if (t.logo && DraftKit.isSafeUrl(t.logo)) return t.logo;
-        return mediaUrl(slotMedia(side === 'blue' ? 'blue_logo' : 'red_logo'));
-      }
-      function imgUrl(e) {
-        var bind = e.bind || '', props = e.props || {}, id = '';
-        if (bind === 'blue.logo') return teamLogo('blue');
-        if (bind === 'red.logo') return teamLogo('red');
-        if (props.mediaId) id = String(props.mediaId);
-        else if (bind) {
-          if (/^(season_logo|university_logo|university_logo2|sponsor_strip)$/.test(bind)) id = slotMedia(bind) || bind;
-          else id = bind;
-        }
-        return mediaUrl(id);
-      }
-      function loadOne(url) {
-        if (!url || images[url]) return;
-        images[url] = { img: null, ok: false };
-        var im = new Image();
-        im.onload = function () {
-          function done() { images[url] = { img: im, ok: true }; schedule(); }
-          if (im.decode) im.decode().then(done, done); else done();
-        };
-        im.onerror = function () { images[url] = { img: im, ok: false }; };
-        im.src = url;
-      }
-      function allUrls() {
-        var prof = payload && payload.profile;
-        if (!prof) return [];
-        var urls = [], seen = {}, i, j;
-        function add(u) { if (u && !seen[u] && !images[u]) { seen[u] = 1; urls.push(u); } }
-        if (prof.mode === 'png' && prof.customFrame) add(mediaUrl(prof.customFrame));
-        var els = prof.elements || [];
-        for (i = 0; i < els.length; i++) {
-          var e = els[i];
-          if (e.type === 'image') add(imgUrl(e));
-          else if (e.type === 'teamBlock') { add(teamLogo('blue')); add(teamLogo('red')); }
-          else if (e.type === 'playerHeads') {
-            var side = (String(e.bind || (e.props || {}).side || '').indexOf('red') === 0) ? 'red' : 'blue';
-            var players = ((state && state[side]) || {}).players || [];
-            for (var p = 0; p < players.length; p++) if (players[p] && players[p].headImg) add(players[p].headImg);
-          }
-          else if (e.type === 'casters') {
-            var cs = (payload && payload.casters) || [];
-            for (j = 0; j < cs.length; j++) add(mediaUrl(cs[j].photo));
-          }
-        }
-        return urls;
-      }
-      function preload(urls) {
-        return Promise.all(urls.map(function (u) {
-          return new Promise(function (res) {
-            var im = new Image();
-            im.onload = function () {
-              function done() { images[u] = { img: im, ok: true }; res(); }
-              if (im.decode) im.decode().then(done, done); else done();
-            };
-            im.onerror = function () { images[u] = { img: im, ok: false }; res(); };
-            im.src = u;
-          });
-        }));
-      }
-      function prep() {
-        if (!payload || !state || !fontsReady) return;
-        var my = ++prepSeq;
-        preload(allUrls()).then(function () { if (my === prepSeq) schedule(); });
-      }
-      function schedule() {
-        if (queued) return;
-        queued = true;
-        setTimeout(function () { queued = false; render(); }, 0);
-      }
-      function scheduleCasterTimer() {
-        clearTimeout(casterTimer);
-        var sh = (payload && payload.casterShow) || {};
-        if (sh.visible && sh.hideAt && sh.hideAt > Date.now()) {
-          casterTimer = setTimeout(schedule, Math.min(sh.hideAt - Date.now() + 40, 2147483000));
-        }
-      }
-      function applyPayload(p) {
-        if (!p || !p.profile) return;
-        if (lastRev >= 0 && typeof p.rev === 'number' && p.rev < lastRev) return;
-        if (typeof p.rev === 'number') lastRev = p.rev;
-        payload = p;
-        scheduleCasterTimer();
-        prep();
-      }
-      function refetch() {
-        fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
-      }
-
-      // ---- SVG helpers ----------------------------------------------------
-      function addGrad(s, defs, grad, prof, w, h, userSpace) {
-        var id = 'g' + (++uid);
-        var lg = svg('linearGradient', { id: id, gradientUnits: userSpace ? 'userSpaceOnUse' : 'objectBoundingBox' });
-        var ang = num(grad.angle, 90) * Math.PI / 180, dx = Math.sin(ang), dy = -Math.cos(ang);
-        if (userSpace) {
-          lg.setAttribute('x1', String(w / 2 - dx * w / 2)); lg.setAttribute('y1', String(h / 2 - dy * h / 2));
-          lg.setAttribute('x2', String(w / 2 + dx * w / 2)); lg.setAttribute('y2', String(h / 2 + dy * h / 2));
-        } else {
-          lg.setAttribute('x1', String(0.5 - dx / 2)); lg.setAttribute('y1', String(0.5 - dy / 2));
-          lg.setAttribute('x2', String(0.5 + dx / 2)); lg.setAttribute('y2', String(0.5 + dy / 2));
-        }
-        var stops = grad.stops || [], i;
-        for (i = 0; i < stops.length; i++) {
-          var st = stops[i] || {};
-          lg.appendChild(svg('stop', { offset: String(clamp(num(st.at, 0), 0, 1)), 'stop-color': cssColor(prof, st.color, '#000') }));
-        }
-        defs.appendChild(lg);
-        return 'url(#' + id + ')';
-      }
-      function svFill(s, defs, st, prof, w, h, userSpace, fb) {
-        var fill = st.fill;
-        if (fill === 'transparent' || fill === 'none') return 'none';
-        if (fill === undefined || fill === null || fill === '') return fb || 'none';
-        if (st.gradient && typeof st.gradient === 'object') return addGrad(s, defs, st.gradient, prof, w, h, userSpace);
-        return cssColor(prof, fill, fb || 'none');
-      }
-      function ptStr(pts) { var out = [], i; for (i = 0; i < pts.length; i++) out.push(pts[i][0] + ',' + pts[i][1]); return out.join(' '); }
-      function parsePoints(v) {
-        var pts = [], parts, i, xy;
-        if (typeof v === 'string') {
-          parts = v.trim().split(/\s+/);
-          for (i = 0; i < parts.length; i++) { xy = parts[i].split(','); if (xy.length === 2) pts.push([num(xy[0], 0), num(xy[1], 0)]); }
-        } else if (Array.isArray(v)) {
-          for (i = 0; i < v.length; i++) {
-            var p = v[i];
-            if (Array.isArray(p)) pts.push([num(p[0], 0), num(p[1], 0)]);
-            else if (typeof p === 'string') { xy = p.split(','); if (xy.length === 2) pts.push([num(xy[0], 0), num(xy[1], 0)]); }
-          }
-        }
-        return pts;
-      }
-      function chamferPts(x, y, w, h, tl, tr, br, bl) {
-        var m = Math.min(w, h) / 2, pts = [];
-        tl = clamp(tl, 0, m); tr = clamp(tr, 0, m); br = clamp(br, 0, m); bl = clamp(bl, 0, m);
-        if (tl) pts.push([x + tl, y]); else pts.push([x, y]);
-        if (tr) { pts.push([x + w - tr, y]); pts.push([x + w, y + tr]); } else pts.push([x + w, y]);
-        if (br) { pts.push([x + w, y + h - br]); pts.push([x + w - br, y + h]); } else pts.push([x + w, y + h]);
-        if (bl) { pts.push([x + bl, y + h]); pts.push([x, y + h - bl]); } else pts.push([x, y + h]);
-        return pts;
-      }
-      function wrap(e) {
-        var w = el('div', 'el');
-        w.style.left = num(e.x, 0) + 'px'; w.style.top = num(e.y, 0) + 'px';
-        w.style.width = Math.max(0, num(e.w, 0)) + 'px'; w.style.height = Math.max(0, num(e.h, 0)) + 'px';
-        w.style.zIndex = String(Math.round(num(e.z, 0)));
-        var op = num(e.opacity, 1);
-        if (op < 1) w.style.opacity = String(clamp(op, 0, 1));
-        var a = e.anchor || 'top-left', tx = 0, ty = 0;
-        if (a === 'center') { tx = -50; ty = -50; }
-        else if (a === 'top-center') tx = -50;
-        else if (a === 'top-right') tx = -100;
-        else if (a === 'bottom-left') ty = -100;
-        else if (a === 'bottom-center') { tx = -50; ty = -100; }
-        else if (a === 'bottom-right') { tx = -100; ty = -100; }
-        var tr = '';
-        if (tx || ty) tr += 'translate(' + tx + '%,' + ty + '%) ';
-        if (num(e.rotation, 0)) tr += 'rotate(' + num(e.rotation, 0) + 'deg)';
-        if (tr) w.style.transform = tr;
-        return w;
-      }
-
-      // ---- Element renderers ----------------------------------------------
-      function rWindow(e, prof) {
-        var w = wrap(e), pr = e.props || {};
-        if (pr.border) {
-          var bw = num(pr.borderWidth, 2), s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
-          var tl = num(pr.chamferTopLeft, 0), tr = num(pr.chamferTopRight, 0), br = num(pr.chamferBottomRight, 0), bl = num(pr.chamferBottomLeft, 0);
-          var outer = chamferPts(0, 0, e.w, e.h, tl, tr, br, bl);
-          var inner = chamferPts(bw, bw, e.w - bw * 2, e.h - bw * 2, Math.max(0, tl - bw), Math.max(0, tr - bw), Math.max(0, br - bw), Math.max(0, bl - bw));
-          s.appendChild(svg('polygon', {
-            points: ptStr(outer.concat(inner.slice().reverse())), 'fill-rule': 'evenodd',
-            fill: cssColor(prof, pr.color || (e.style || {}).stroke, '{theme.trim}')
-          }));
-          w.appendChild(s);
-        }
-        return w;
-      }
-
-      function rShape(e, prof) {
-        var st = e.style || {}, pr = e.props || {}, shape = pr.shape || 'rect';
-        var w = wrap(e), s = svg('svg', {}), defs = svg('defs'), pts, fillW, fillH, userSpace = false, i;
-        s.appendChild(defs);
-        if (shape === 'polygon') {
-          w.style.left = '0px'; w.style.top = '0px'; w.style.width = W + 'px'; w.style.height = H + 'px';
-          s.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-          pts = parsePoints(pr.points); fillW = W; fillH = H; userSpace = true;
-        } else {
-          s.setAttribute('viewBox', '0 0 ' + e.w + ' ' + e.h);
-          fillW = e.w; fillH = e.h;
-          if (shape === 'chamfer') {
-            var dc = num(pr.chamfer, 0);
-            pts = chamferPts(0, 0, e.w, e.h, num(pr.chamferTopLeft, dc), num(pr.chamferTopRight, dc), num(pr.chamferBottomRight, dc), num(pr.chamferBottomLeft, dc));
-          } else if (shape === 'parallelogram') {
-            var sk = num(pr.skew, Math.min(e.h * 0.35, e.w * 0.18));
-            pts = [[sk, 0], [e.w, 0], [e.w - sk, e.h], [0, e.h]];
-          } else if (shape === 'trapezoid') {
-            var ins = num(pr.inset, e.w * 0.12);
-            pts = [[ins, 0], [e.w - ins, 0], [e.w, e.h], [0, e.h]];
-          } else {
-            pts = [[0, 0], [e.w, 0], [e.w, e.h], [0, e.h]];
-          }
-        }
-        s.setAttribute('width', '100%'); s.setAttribute('height', '100%');
-        var attrs = { points: ptStr(pts), fill: svFill(s, defs, st, prof, fillW, fillH, userSpace) };
-        var stroke = theme(prof, st.stroke);
-        if (stroke && stroke !== 'none' && stroke !== 'transparent') {
-          attrs.stroke = stroke; attrs['stroke-width'] = String(num(st.strokeWidth, 1)); attrs['stroke-linejoin'] = 'miter';
-        }
-        s.appendChild(svg('polygon', attrs));
-        w.appendChild(s);
-        return w;
-      }
-
-      function rPattern(e, prof) {
-        var st = e.style || {}, pr = e.props || {}, w = wrap(e);
-        var s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
-        var defs = svg('defs'); s.appendChild(defs);
-        var sp = Math.max(2, num(pr.spacing, 40)), th = Math.max(0, num(pr.thickness, 4)), ang = num(pr.angle, -30);
-        var pid = 'p' + (++uid);
-        var pat = svg('pattern', { id: pid, width: sp, height: sp, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(' + ang + ')' });
-        var cols = Array.isArray(pr.colors) && pr.colors.length ? pr.colors : ['#FFFFFF', '{theme.purple}'], i;
-        for (i = 0; i < cols.length; i++) {
-          pat.appendChild(svg('rect', { x: i * sp / cols.length, y: 0, width: th, height: sp, fill: cssColor(prof, cols[i], '#fff') }));
-        }
-        defs.appendChild(pat);
-        s.appendChild(svg('rect', {
-          x: 0, y: 0, width: e.w, height: e.h, fill: 'url(#' + pid + ')',
-          opacity: String(clamp(num(pr.opacity, 1) * num(st.opacity, 1), 0, 1))
-        }));
-        w.appendChild(s);
-        return w;
-      }
-
-      function rImage(e, prof) {
-        var url = imgUrl(e), rec = url ? images[url] : null, pr = e.props || {}, st = e.style || {};
-        if (!url || !rec || !rec.ok) { if (url && !rec) loadOne(url); return null; }
-        var w = wrap(e);
-        w.style.display = 'flex'; w.style.alignItems = 'center'; w.style.justifyContent = 'center';
-        if (pr.plate) {
-          w.classList.add('plate');
-          if (pr.plateTone === 'light') w.classList.add('light');
-          if (pr.shadow) w.style.boxShadow = '0 6px 18px rgba(0, 0, 0, .45)';
-        }
-        var img = el('img');
-        img.alt = ''; img.src = url; img.draggable = false;
-        img.style.width = '100%'; img.style.height = '100%';
-        img.style.objectFit = pr.fit === 'cover' ? 'cover' : (pr.fit === 'stretch' ? 'fill' : 'contain');
-        img.style.objectPosition = (clamp(num(pr.focalX, 0.5), 0, 1) * 100) + '% ' + (clamp(num(pr.focalY, 0.5), 0, 1) * 100) + '%';
-        var ms = num(st.maxSize, 0);
-        if (ms > 0 && e.w > 0 && e.h > 0) {
-          img.style.maxWidth = Math.min(ms, e.w) + 'px';
-          img.style.maxHeight = Math.min(ms, e.h) + 'px';
-        }
-        w.appendChild(img);
-        return w;
-      }
-
-      function rTeam(e, prof) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {}, bind = e.bind || 'blue';
-        var side = bind.indexOf('red') === 0 ? 'red' : 'blue';
-        var team = (state && state[side]) || {};
-        var layout = pr.layout || 'logo-left';
-        if (pr.autoFlip && (num(e.x, 0) + num(e.w, 0) / 2) > W / 2) {
-          layout = layout === 'logo-left' ? 'logo-right' : (layout === 'logo-right' ? 'logo-left' : layout);
-        }
-        var showLogo = pr.showLogo !== false;
-        var showCode = !!pr.showCode;
-        var silver = '{theme.silver}';
-        var fg = autoContrast(prof, st.color, silver, 3);
-        var size = Math.max(8, num(st.logoSize, 56));
-        var box = el('div', 'tb');
-        box.style.gap = Math.max(8, size * 0.2) + 'px';
-        if (layout === 'stacked') {
-          box.style.flexDirection = 'column'; box.style.justifyContent = 'center'; box.style.gap = '4px'; box.style.textAlign = 'center';
-        } else if (layout === 'logo-right') {
-          box.style.flexDirection = 'row-reverse'; box.style.justifyContent = 'flex-start'; box.style.textAlign = 'right';
-        } else {
-          box.style.justifyContent = 'flex-start'; box.style.textAlign = 'left';
-        }
-        if (showLogo) {
-          var logo = el('div', 'tb-logo');
-          logo.style.width = size + 'px'; logo.style.height = size + 'px';
-          logo.style.display = 'flex'; logo.style.alignItems = 'center'; logo.style.justifyContent = 'center';
-          var url = teamLogo(side);
-          if (url && images[url] && images[url].ok) {
-            var img = el('img'); img.alt = ''; img.src = url; img.draggable = false;
-            img.style.width = '100%'; img.style.height = '100%'; img.style.objectFit = 'contain';
-            logo.appendChild(img);
-          } else {
-            if (url && !images[url]) loadOne(url);
-            var fb = el('div', 'tb-fallback', initials(team.name));
-            fb.style.width = '100%'; fb.style.height = '100%';
-            fb.style.fontSize = Math.round(size * 0.34) + 'px';
-            fb.style.background = theme(prof, side === 'red' ? '{theme.redBase}' : '{theme.blueBase}') || '#333';
-            fb.style.color = theme(prof, '{theme.silver}') || '#fff';
-            logo.appendChild(fb);
-          }
-          box.appendChild(logo);
-        }
-        var txt = el('div', 'tb-txt'); txt.style.minWidth = '0'; txt.style.overflow = 'hidden';
-        var nm = el('span', 'tb-name', team.name || '');
-        nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = num(st.fontSize, 32) + 'px';
-        nm.style.fontWeight = String(num(st.fontWeight, 800)); nm.style.color = fg;
-        nm.style.display = 'inline-block'; nm.style.maxWidth = '100%';
-        txt.appendChild(nm);
-        if (showCode && team.code) {
-          var cd = el('span', 'tb-code', team.code);
-          cd.style.fontFamily = fstack(st.fontFamily); cd.style.fontSize = num(st.codeSize, 22) + 'px';
-          cd.style.fontWeight = String(num(st.codeWeight, 700)); cd.style.color = fg;
-          if (layout === 'stacked') cd.style.marginLeft = '0';
-          txt.appendChild(cd);
-        }
-        box.appendChild(txt);
-        w.appendChild(box);
-        // auto-fit team name
-        if (st.autoFit) {
-          w._fit = function(){
-            var max = num(st.fontSize, 32), minS = Math.max(20, num(st.minSize, 20));
-            var s = max; nm.style.fontSize = s + 'px';
-            var guard = 0;
-            while (guard++ < 30 && s > minS && (nm.scrollWidth > txt.clientWidth || txt.scrollWidth > box.clientWidth)) {
-              s -= 1; nm.style.fontSize = s + 'px';
-            }
-          };
-        }
-        return w;
-      }
-
-      function rScore(e, prof, tok) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {}, side = String(e.bind || pr.side || '').indexOf('red') === 0 ? 'red' : 'blue';
-        var team = (state && state[side]) || {};
-        var score = clamp(Math.floor(num(team.score, 0)), 0, 99), wins = winsNeeded(tok.bo);
-        var mode = pr.style || 'pips', color = cssColor(prof, st.color, '#FFFFFF'), glow = theme(prof, st.glow);
-        var box = el('div', 'score');
-        box.style.color = color; box.style.gap = num(st.gap, 8) + 'px'; box.style.width = '100%'; box.style.height = '100%';
-        if (pr.plate) box.classList.add('score-plate');
-        if (mode === 'both' || mode === 'numeral') {
-          var nm = el('span', 'score-num', String(score));
-          nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = num(st.fontSize, 38) + 'px';
-          nm.style.fontWeight = String(num(st.fontWeight, 900)); nm.style.color = color;
-          box.appendChild(nm);
-        }
-        if (mode !== 'numeral') {
-          var pips = el('div', 'pips'), gap = Math.max(2, num(st.gap, 8) * 0.6);
-          pips.style.gap = gap + 'px';
-          var shape = pr.shape || 'diamond', size = Math.max(10, num(st.pipSize, 26));
-          var shapeCls = shape === 'hexagon' ? 'hex' : (shape === 'rect' || shape === 'square' ? 'rect' : shape);
-          var mp = !!pr.matchPoint && wins > 0 && score === wins - 1;
-          if (score < lastScores[side]) winAnim[side] = -1;
-          var freshWin = painted && score > lastScores[side] && winAnim[side] !== score;
-          if (freshWin) winAnim[side] = score;
-          lastScores[side] = score;
-          if (mp) {
-            pips.style.position = 'absolute'; pips.style.top = '0';
-            pips.style.left = '0'; pips.style.right = '0'; pips.style.height = size + 'px';
-          }
-          for (var i = 0; i < wins; i++) {
-            var cls = 'pip ' + shapeCls + (i < score ? ' on' : '') + (freshWin && i === score - 1 ? ' win-pop' : '');
-            var pip = el('span', cls);
-            if (shape === 'bar') { pip.style.width = Math.round(size * 1.5) + 'px'; pip.style.height = Math.max(4, Math.round(size * 0.42)) + 'px'; }
-            else { pip.style.width = size + 'px'; pip.style.height = size + 'px'; }
-            if (i < score) { pip.style.color = color; pip.style.boxShadow = '0 0 10px ' + (glow || color); }
-            pips.appendChild(pip);
-          }
-          box.appendChild(pips);
-          if (mp) {
-            var lbl = el('div', 'mp-label', pr.labelMatchPoint || 'MATCH POINT');
-            lbl.style.color = color;
-            lbl.style.fontFamily = fstack(st.fontFamily);
-            box.appendChild(lbl);
-          }
-        }
-        w.appendChild(box);
-        return w;
-      }
-
-      function rPlate(e, prof, tok) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {};
-        var inner = el('div', 'plate-in gp-in', resolve(pr.template === undefined ? 'GAME {game}' : pr.template, tok));
-        inner.style.width = '100%'; inner.style.height = '100%'; inner.style.display = 'flex'; inner.style.alignItems = 'center'; inner.style.justifyContent = 'center';
-        inner.style.fontFamily = fstack(st.fontFamily); inner.style.fontSize = num(st.fontSize, 20) + 'px';
-        inner.style.fontWeight = String(num(st.fontWeight, 800)); inner.style.color = cssColor(prof, st.color, '#140C2E');
-        inner.style.letterSpacing = num(st.letterSpacing, 0) + 'px'; inner.style.whiteSpace = 'nowrap'; inner.style.lineHeight = '1';
-        if (st.gradient && typeof st.gradient === 'object') {
-          var stops = st.gradient.stops || [], parts = [], i;
-          for (i = 0; i < stops.length; i++) parts.push(cssColor(prof, stops[i].color, '#000') + ' ' + (clamp(num(stops[i].at, 0), 0, 1) * 100) + '%');
-          inner.style.background = 'linear-gradient(' + num(st.gradient.angle, 90) + 'deg,' + parts.join(',') + ')';
-        } else {
-          inner.style.background = cssColor(prof, st.fill, '{theme.trim}');
-        }
-        var shape = pr.shape || 'plate';
-        if (shape === 'parallelogram') inner.style.clipPath = 'polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)';
-        else if (shape === 'pill') inner.style.borderRadius = '999px';
-        else inner.style.borderRadius = '3px';
-        if (pr.animate && lastGameKey && String(tok.game) !== lastGameKey) {
-          inner.classList.add('pop');
-          setTimeout(function () { inner.classList.remove('pop'); }, 600);
-        }
-        w.appendChild(inner);
-        return w;
-      }
-
-      function initials(name) {
-        var p = String(name || '').trim().split(/\s+/).filter(Boolean), o = '', i;
-        for (i = 0; i < p.length && i < 2; i++) o += p[i].charAt(0);
-        return (o || '?').toUpperCase();
-      }
-
-      function rCasters(e, prof, fits) {
-        var list = activeCasters();
-        var w = wrap(e), st = e.style || {}, pr = e.props || {}, fs = num(st.fontSize, 18);
-        var color = cssColor(prof, st.color, '{theme.redText}'), mode = pr.mode === 'cards' ? 'cards' : 'line';
-        var box = el('div', 'cast ' + (mode === 'cards' ? 'cast-cards' : 'cast-line'));
-        var flow = el('div', 'cast-flow');
-        flow.style.display = 'flex'; flow.style.alignItems = 'center'; flow.style.width = '100%';
-        flow.style.justifyContent = 'center';
-        box.style.overflow = 'hidden';
-        var names = list.map(function (c) { return String(c.name || ''); }).join(' ');
-        var lh = isMyanmar(names) ? Math.max(1.5, num(st.lineHeight, 1.5)) : num(st.lineHeight, 1.5);
-        box.style.lineHeight = String(lh);
-        flow.style.lineHeight = String(lh);
-        if (st.label) {
-          var lb = el('span', 'cast-label', String(st.label).toUpperCase());
-          lb.style.fontFamily = fstack(st.fontFamily); lb.style.fontSize = Math.max(10, Math.round(fs * 0.8)) + 'px';
-          lb.style.color = cssColor(prof, st.labelColor || '{theme.trim}', color);
-          lb.style.letterSpacing = '2px'; lb.style.fontWeight = '800'; lb.style.flex = '0 0 auto';
-          lb.style.marginRight = mode === 'cards' ? '4px' : '12px';
-          flow.appendChild(lb);
-        }
-        var textNodes = [];
-        if (mode === 'cards') {
-          var ps = Math.max(16, num(st.photoSize, 28));
-          for (var i = 0; i < list.length; i++) {
-            var c = list[i], card = el('div', 'cast-card');
-            var ccol = hexColor(c.color) || theme(prof, '{theme.trim}') || '#4FD8FF';
-            var ph = el('div', 'cast-photo');
-            ph.style.width = ps + 'px'; ph.style.height = ps + 'px'; ph.style.flex = '0 0 auto';
-            ph.style.borderRadius = '50%'; ph.style.border = '2px solid ' + ccol; ph.style.background = ccol;
-            var purl = c.photo ? mediaUrl(c.photo) : '', prec = purl ? images[purl] : null;
-            if (prec && prec.ok) {
-              var pim = el('img'); pim.alt = ''; pim.src = purl; pim.draggable = false;
-              pim.style.width = '100%'; pim.style.height = '100%'; pim.style.objectFit = 'cover'; pim.style.display = 'block';
-              ph.style.background = 'transparent'; ph.appendChild(pim);
-            } else {
-              if (purl && !prec) loadOne(purl);
-              var ini = el('div', '', initials(c.name));
-              ini.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:' + Math.round(ps * 0.38) + 'px';
-              ph.appendChild(ini);
-            }
-            card.appendChild(ph);
-            var meta = el('div'); meta.style.display = 'flex'; meta.style.flexDirection = 'column'; meta.style.lineHeight = '1.05';
-            var nm = el('span', '', c.name || '');
-            nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = Math.round(fs * 0.78) + 'px';
-            nm.style.fontWeight = '700'; nm.style.color = hexColor(c.color) || color; nm.style.whiteSpace = 'nowrap';
-            textNodes.push(nm);
-            meta.appendChild(nm);
-            if (c.role) {
-              var rl = el('span', 'cast-role', c.role);
-              rl.style.fontFamily = fstack(st.fontFamily); rl.style.fontSize = Math.max(10, num(st.roleSize, 14)) + 'px';
-              rl.style.color = color; rl.style.marginTop = '2px';
-              meta.appendChild(rl);
-            }
-            card.appendChild(meta); flow.appendChild(card);
-          }
-        } else {
-          for (var j = 0; j < list.length; j++) {
-            if (j > 0) {
-              var sep = el('span', 'cast-sep', st.separator === undefined ? ' \u25b8 ' : st.separator);
-              sep.style.color = color; sep.style.fontSize = 'inherit';
-              flow.appendChild(sep);
-            }
-            var c2 = list[j], n2 = el('span', '', c2.name || '');
-            n2.style.fontFamily = fstack(st.fontFamily); n2.style.fontSize = fs + 'px';
-            n2.style.fontWeight = String(num(st.fontWeight, 700)); n2.style.color = hexColor(c2.color) || color;
-            n2.style.whiteSpace = 'nowrap';
-            textNodes.push(n2);
-            flow.appendChild(n2);
-          }
-        }
-        box.appendChild(flow);
-        if (fits) fits.push(function () {
-          var minFs = Math.max(16, num(st.minSize, 16)), lo = minFs, hi = fs, k;
-          function ok() { return flow.scrollWidth <= box.clientWidth + 1 && flow.scrollHeight <= box.clientHeight + 1; }
-          if (!ok()) {
-            for (k = 0; k < 7; k++) {
-              var mid = (lo + hi) / 2;
-              for (var t = 0; t < textNodes.length; t++) textNodes[t].style.fontSize = mid + 'px';
-              if (ok()) lo = mid; else hi = mid;
-            }
-            for (var u = 0; u < textNodes.length; u++) textNodes[u].style.fontSize = Math.max(minFs, lo - 0.5) + 'px';
-          }
-          // Scroll/crossfade only when the names still do not fit after autoFit.
-          if (flow.scrollWidth > box.clientWidth + 1) {
-            var dist = flow.scrollWidth - box.clientWidth;
-            box.style.setProperty('--cast-dist', '-' + dist + 'px');
-            box.classList.add('cast-scroll');
-            flow.style.justifyContent = 'flex-start';
-          }
-        });
-        w.appendChild(box);
-        return w;
-      }
-
-      function rText(e, prof, tok, fits) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {}, raw = resolve(st.text || '', tok);
-        var align = pr.align === 'center' ? 'center' : (pr.align === 'right' ? 'right' : 'left');
-        w.style.display = 'flex'; w.style.alignItems = 'center';
-        w.style.justifyContent = align === 'center' ? 'center' : (align === 'right' ? 'flex-end' : 'flex-start');
-        var fs = Math.max(4, num(st.fontSize, 20)), minFs = Math.min(fs, Math.max(4, num(st.minSize, fs * 0.5)));
-        var lh = num(st.lineHeight, 1.2);
-        if (isMyanmar(raw) && lh < 1.5) lh = 1.5;
-        var inner = el('div', 'txt-in', raw);
-        inner.style.fontFamily = fstack(st.fontFamily); inner.style.fontWeight = String(num(st.fontWeight, 600));
-        inner.style.color = cssColor(prof, st.color, '#FFFFFF'); inner.style.letterSpacing = num(st.letterSpacing, 0) + 'px';
-        inner.style.lineHeight = String(lh); inner.style.textAlign = align; inner.style.fontSize = fs + 'px';
-        w.appendChild(inner);
-        if (st.autoFit) {
-          fits.push(function () {
-            var lo = minFs, hi = fs, i, mid;
-            function ok() { return inner.scrollWidth <= w.clientWidth + 1 && inner.scrollHeight <= w.clientHeight + 1; }
-            if (ok()) return;
-            for (i = 0; i < 7; i++) {
-              mid = (lo + hi) / 2; inner.style.fontSize = mid + 'px';
-              if (ok()) lo = mid; else hi = mid;
-            }
-            inner.style.fontSize = Math.max(4, lo - 0.5) + 'px';
-          });
-        }
-        return w;
-      }
-
-      function rMinimap(e, prof) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {};
-        var s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
-        var pts = chamferPts(0, 0, e.w, e.h, num(pr.chamferTopLeft, 0), num(pr.chamferTopRight, 0),
-          Math.max(num(pr.chamferBottomRight, 0), num(pr.cutBottomRight, 0)), num(pr.chamferBottomLeft, 0));
-        var fill = theme(prof, st.fill);
-        if (!fill || fill === 'transparent') fill = 'none';
-        var attrs = { points: ptStr(pts), fill: fill };
-        var stroke = theme(prof, st.stroke);
-        if (stroke && stroke !== 'none' && stroke !== 'transparent') {
-          attrs.stroke = stroke; attrs['stroke-width'] = String(num(st.strokeWidth, 2)); attrs['stroke-linejoin'] = 'miter';
-        }
-        s.appendChild(svg('polygon', attrs));
-        w.appendChild(s);
-        return w;
-      }
-
-      function playerSlots(side, pr) {
-        var team = (state && state[side]) || {};
-        var players = Array.isArray(team.players) ? team.players.slice() : [];
-        var rows = Math.max(1, Math.min(10, Math.round(num(pr.rows, 5))));
-        var out = [], order = pr.order || 'pick', i;
-        if (order === 'custom' && Array.isArray(pr.customOrder) && pr.customOrder.length) {
-          for (i = 0; i < rows; i++) {
-            var v = pr.customOrder[i], idx = -1;
-            if (typeof v === 'number') idx = v;
-            else if (typeof v === 'string') {
-              var sv = v.trim();
-              if (/^\d+$/.test(sv)) idx = Number(sv) - 1;
-              else {
-                for (var k = 0; k < players.length; k++) if (players[k] && String(players[k].name || '') === sv) { idx = k; break; }
-              }
-            }
-            out.push(idx >= 0 && idx < players.length ? players[idx] : (players[i] || null));
-          }
-          return out;
-        }
-        if (order === 'pick' && state && state.draft && state.draft.picks && Array.isArray(state.draft.picks[side])) {
-          var picks = state.draft.picks[side].slice().sort(function (a, b) { return num(a.slot, 0) - num(b.slot, 0); });
-          var used = {}, slotIdx = 0;
-          for (i = 0; i < rows; i++) {
-            var pick = picks[i], pidx = -1;
-            while (slotIdx < picks.length && (picks[slotIdx].skipped || num(picks[slotIdx].playerIndex, -1) < 0)) slotIdx++;
-            if (pick && !pick.skipped && typeof pick.playerIndex === 'number' && pick.playerIndex >= 0) pidx = pick.playerIndex;
-            else if (slotIdx < picks.length) { pidx = picks[slotIdx].playerIndex; slotIdx++; }
-            if (pidx >= 0 && pidx < players.length && !used[pidx]) { used[pidx] = true; out.push(players[pidx]); }
-            else {
-              var free = -1;
-              for (var j = 0; j < players.length; j++) if (!used[j]) { free = j; break; }
-              if (free >= 0) { used[free] = true; out.push(players[free]); }
-              else out.push(null);
-            }
-          }
-          return out;
-        }
-        for (var m = 0; m < rows; m++) out.push(players[m] || null);
-        return out;
-      }
-
-      function rPlayerHeads(e, prof) {
-        var w = wrap(e), st = e.style || {}, pr = e.props || {};
-        var side = (String(e.bind||pr.side||'blue').indexOf('red')===0) ? 'red' : 'blue';
-        var rows = Math.max(1, Math.min(10, Math.round(num(pr.rows, 5))));
-        var gap = Math.max(0, num(st.gap, 6));
-        var box = el('div');
-        box.style.width='100%'; box.style.height='100%'; box.style.display='flex'; box.style.flexDirection='column'; box.style.gap=gap+'px';
-        var slots = playerSlots(side, pr);
-        var rowH = (num(e.h,0) - gap*(rows-1)) / rows;
-        for (var i=0;i<rows;i++) {
-          var row = el('div');
-          var p = slots[i];
-          var src = p && (p.headImg || p.head || p.img || '');
-          src = src ? String(src) : '';
-          var slotKey = (p ? (p.name || '') : '') + '|' + src;
-          var prevKey = headKeys[e.id + ':' + i];
-          if (prevKey !== undefined && prevKey !== slotKey) row.classList.add('head-in');
-          headKeys[e.id + ':' + i] = slotKey;
-          row.style.height = Math.max(10,rowH) + 'px';
-          row.style.borderRadius = num(st.radius,8)+'px';
-          row.style.overflow='hidden';
-          row.style.border = (num(st.strokeWidth,2))+'px solid ' + cssColor(prof, st.stroke, side==='red'?'{theme.red}':'{theme.blue}');
-          row.style.background = cssColor(prof, st.bg, 'rgba(0,0,0,0.25)');
-          row.style.display='flex'; row.style.alignItems='center'; row.style.justifyContent='center';
-          row.style.transition='opacity 300ms ease, transform 300ms ease';
-          if (src && images[src] && images[src].ok) {
-            var img = el('img'); img.alt=''; img.draggable=false; img.src=src;
-            img.style.width='100%'; img.style.height='100%'; img.style.objectFit='cover'; img.style.objectPosition='50% 20%';
-            row.appendChild(img);
-          } else {
-            if (src && !images[src]) loadOne(src);
-            var sil = el('div');
-            sil.style.width='62%'; sil.style.height='68%'; sil.style.borderRadius='50% 50% 45% 45%';
-            sil.style.background='rgba(255,255,255,0.18)';
-            sil.style.boxShadow='0 18px 0 -2px rgba(255,255,255,0.10)';
-            row.appendChild(sil);
-          }
-          box.appendChild(row);
-        }
-        w.appendChild(box);
-        return w;
-      }
-
-      function rLowerThird(e, prof, tok) {
-        var w = wrap(e), st=e.style||{}, pr=e.props||{};
-        var raw = resolve(String(st.text || ''), tok).trim();
-        if (!raw) return null;
-        var box = el('div');
-        box.style.width='100%'; box.style.height='100%'; box.style.display='flex'; box.style.alignItems='center'; box.style.padding='0 20px';
-        box.style.background = cssColor(prof, st.fill || 'rgba(11,17,24,0.86)', 'rgba(11,17,24,0.86)');
-        box.style.border = '1px solid ' + cssColor(prof, st.stroke || '{theme.trim}', '{theme.trim}');
-        box.style.color = cssColor(prof, st.color || '{theme.text}', '#fff');
-        box.style.fontFamily = fstack(st.fontFamily);
-        box.style.fontSize = num(st.fontSize,24)+'px';
-        box.style.fontWeight = String(num(st.fontWeight,700));
-        box.style.overflow='hidden'; box.style.whiteSpace='nowrap';
-        box.textContent = raw;
-        w.appendChild(box);
-        return w;
-      }
-
-      function customFrame(prof) {
-        var url = mediaUrl(prof.customFrame), rec = url ? images[url] : null;
-        if (!rec || !rec.ok) { if (url && !rec) loadOne(url); return null; }
-        var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: '100%', height: '100%' });
-        s.setAttribute('class', 'el');
-        var win = null, els = prof.elements || [], i;
-        for (i = 0; i < els.length; i++) if (els[i].type === 'window') { win = els[i]; break; }
-        var defs = svg('defs'), mid = 'm' + (++uid);
-        var mask = svg('mask', { id: mid, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: W, height: H });
-        mask.appendChild(svg('rect', { x: 0, y: 0, width: W, height: H, fill: '#fff' }));
-        if (win) mask.appendChild(svg('rect', { x: win.x, y: win.y, width: win.w, height: win.h, fill: '#000' }));
-        defs.appendChild(mask); s.appendChild(defs);
-        var im = svg('image', { href: url, x: 0, y: 0, width: W, height: H, preserveAspectRatio: 'none' });
-        im.setAttribute('mask', 'url(#' + mid + ')');
-        s.appendChild(im);
-        s.style.left = '0px'; s.style.top = '0px'; s.style.width = W + 'px'; s.style.height = H + 'px'; s.style.zIndex = '0';
-        return s;
-      }
-
-      // Calibration pattern only (never shown together with the live frame).
-      function testPattern(prof) {
-        var c = el('canvas', 'el layer'), x = c.getContext('2d'), i, gx, gy;
-        c.width = W; c.height = H;
-        c.style.width = W + 'px'; c.style.height = H + 'px'; c.style.zIndex = '9999';
-        if (!x) return c;
-        x.fillStyle = 'rgba(10, 7, 24, 0.86)'; x.fillRect(0, 0, W, H);
-        x.lineWidth = 1;
-        for (gx = 0; gx <= W; gx += 60) {
-          x.strokeStyle = gx % 240 === 0 ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.09)';
-          x.beginPath(); x.moveTo(gx + 0.5, 0); x.lineTo(gx + 0.5, H); x.stroke();
-        }
-        for (gy = 0; gy <= H; gy += 60) {
-          x.strokeStyle = gy % 240 === 0 ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.09)';
-          x.beginPath(); x.moveTo(0, gy + 0.5); x.lineTo(W, gy + 0.5); x.stroke();
-        }
-        var trim = theme(prof, '{theme.trim}') || '#4FD8FF';
-        x.setLineDash([12, 10]); x.strokeStyle = trim; x.lineWidth = 3;
-        x.strokeRect(96, 54, W - 192, H - 108); x.setLineDash([]);
-        x.strokeStyle = 'rgba(255, 255, 255, 0.55)'; x.lineWidth = 2;
-        x.beginPath(); x.moveTo(W / 2 - 40, H / 2); x.lineTo(W / 2 + 40, H / 2); x.moveTo(W / 2, H / 2 - 40); x.lineTo(W / 2, H / 2 + 40); x.stroke();
-        var win = null, els = prof.elements || [];
-        for (i = 0; i < els.length; i++) if (els[i].type === 'window') { win = els[i]; break; }
-        x.textBaseline = 'top';
-        x.font = '700 30px "Chakra Petch", "Noto Sans Myanmar", sans-serif'; x.fillStyle = '#FFFFFF';
-        x.fillText('FRAME TEST PATTERN', 112, 74);
-        x.font = '600 22px "Chakra Petch", "Noto Sans Myanmar", sans-serif'; x.fillStyle = trim;
-        x.fillText(W + ' \u00d7 ' + H + '  ·  SAFE AREA 5%', 112, 112);
-        if (win) {
-          x.strokeStyle = trim; x.lineWidth = 4; x.strokeRect(win.x + 2, win.y + 2, win.w - 4, win.h - 4);
-          x.font = '700 22px "Chakra Petch", sans-serif'; x.fillStyle = trim;
-          x.fillText('GAME WINDOW ' + win.x + ',' + win.y + '  ' + win.w + ' \u00d7 ' + win.h, win.x + 14, win.y + 14);
-          var gs = prof.guides || [];
-          x.setLineDash([10, 8]); x.lineWidth = 2; x.font = '600 18px "Chakra Petch", "Noto Sans Myanmar", sans-serif';
-          for (i = 0; i < gs.length; i++) {
-            var g = gs[i], rx = win.x + g.x0 / 100 * win.w, ry = win.y + g.y0 / 100 * win.h;
-            var rw = (g.x1 - g.x0) / 100 * win.w, rh = (g.y1 - g.y0) / 100 * win.h;
-            x.strokeStyle = 'rgba(255, 122, 214, 0.9)'; x.strokeRect(rx, ry, rw, rh);
-            x.fillStyle = 'rgba(255, 122, 214, 0.95)';
-            x.fillText(g.name || g.id || '', rx + 6, ry + 6);
-          }
-          x.setLineDash([]);
-        }
-        return c;
-      }
-
-      function renderEl(e, prof, tok, fits) {
-        switch (e.type) {
-          case 'window': return rWindow(e, prof);
-          case 'shape': return rShape(e, prof);
-          case 'pattern': return rPattern(e, prof);
-          case 'image': return rImage(e, prof);
-          case 'teamBlock': return rTeam(e, prof);
-          case 'score': return rScore(e, prof, tok);
-          case 'gamePlate': return rPlate(e, prof, tok);
-          case 'casters': return rCasters(e, prof, fits);
-          case 'text': return rText(e, prof, tok, fits);
-          case 'minimapFrame': return rMinimap(e, prof);
-          case 'playerHeads': return rPlayerHeads(e, prof);
-          case 'lowerThird': return rLowerThird(e, prof, tok);
-        }
-        return null;
-      }
-
-      function render() {
-        if (!payload || !state) return;
-        var prof = payload.profile, tok = tokenData(prof), i, k;
-        clear(root); uid = 0;
-        if (payload.testPattern) {
-          root.appendChild(testPattern(prof));
-        } else {
-          if (prof.mode === 'png' && prof.customFrame) {
-            var cf = customFrame(prof);
-            if (cf) root.appendChild(cf);
-          }
-          var els = (prof.elements || []).slice().sort(function (a, b) { return num(a.z, 0) - num(b.z, 0); });
-          var fits = [];
-          for (i = 0; i < els.length; i++) {
-            var e = els[i];
-            if (!e || e.visible === false) continue;
-            var node = renderEl(e, prof, tok, fits);
-            if (node) root.appendChild(node);
-          }
-          for (k = 0; k < fits.length; k++) fits[k]();
-          lastGameKey = String(tok.game);
-        }
-        if (!painted) { painted = true; stage.classList.add('ready'); }
-      }
-
-      function fit() {
-        var w = window.innerWidth || W, h = window.innerHeight || H;
-        var s = Math.min(w / W, h / H), x = (w - W * s) / 2, y = (h - H * s) / 2;
-        stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
-      }
-      window.addEventListener('resize', fit);
-      fit();
-
-      function fontsDone() {
-        if (!document.fonts || !document.fonts.load) return Promise.resolve();
-        var faces = [
-          '500 20px "Chakra Petch"', '600 20px "Chakra Petch"', '700 20px "Chakra Petch"', '800 20px "Chakra Petch"',
-          '700 20px "Orbitron"', '900 20px "Orbitron"', '700 20px "Oxanium"', '800 20px "Oxanium"', '900 20px "Oxanium"',
-          '400 20px "Noto Sans Myanmar"', '700 20px "Noto Sans Myanmar"'
-        ];
-        return Promise.all(faces.map(function (f) {
-          return document.fonts.load(f).catch(function () { });
-        })).then(function () { return document.fonts.ready; }).catch(function () { });
-      }
-
-      store.on('frame', applyPayload);
-      store.on('update', function () {
-        if (store.state) { state = store.state; prep(); }
-      });
-      store.on('connection', function (info) {
-        // Frame events are not replayed after a reconnect, so re-fetch the
-        // live frame; the last good frame stays on screen meanwhile.
-        if (info && info.connected) {
-          if (prevConn) refetch();
-          prevConn = true;
-        }
-      });
-      fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
-      fontsDone().then(function () { fontsReady = true; prep(); });
-      store.start();
-    })();
-  </script>
+(function () {
+'use strict';
+var W = 1920, H = 1080, SVGNS = 'http://www.w3.org/2000/svg';
+var stage = document.getElementById('stage');
+var root = document.getElementById('root');
+var store = new DraftKit.Store();
+var payload = null, state = null, fontsReady = false, queued = false, painted = false;
+var lastRev = -1, lastGameKey = '', prepSeq = 0, casterTimer = 0, uid = 0, prevConn = false;
+var images = {}, headKeys = {}, lastScores = { blue: -1, red: -1 }, winAnim = { blue: -1, red: -1 };
+var headRefs = {}, headAnims = {}, headsState = { visible: { blue: false, red: false }, seq: -1, init: false };
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
+function el(tag, cls, text) {
+var n = document.createElement(tag);
+if (cls) n.className = cls;
+if (text !== undefined && text !== null) n.textContent = String(text);
+return n;
+}
+function svg(tag, attrs) {
+var n = document.createElementNS(SVGNS, tag);
+if (attrs) for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, String(attrs[k]));
+return n;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function hexColor(v) { return typeof v === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v.trim()) ? v.trim() : ''; }
+function theme(prof, v) {
+if (v === undefined || v === null) return '';
+var s = String(v), t = (prof && prof.theme) || {};
+if (s.indexOf('{theme.') < 0) return s;
+return s.replace(/\{theme\.([A-Za-z0-9_]+)\}/g, function (m, k) { return t[k] !== undefined ? String(t[k]) : ''; });
+}
+function cssColor(prof, v, fb) { var s = theme(prof, v); return s || fb || 'transparent'; }
+function fstack(f) {
+var fam = String(f || 'Chakra Petch').replace(/["']/g, '');
+return '"' + fam + '", "Chakra Petch", "Noto Sans Myanmar", sans-serif';
+}
+function displayGame(t) {
+var n = Number(t && t.gameNo);
+if (!isFinite(n) || n < 0) n = 1;
+n = Math.floor(n);
+return n < 1 ? 1 : n;
+}
+function winsNeeded(bo) {
+bo = Number(bo);
+return (bo === 1 || bo === 3 || bo === 5 || bo === 7) ? Math.floor(bo / 2) + 1 : 3;
+}
+function activeCasters() {
+var sh = (payload && payload.casterShow) || {}, i, out = [];
+if (!sh.visible) return out;
+if (sh.hideAt && Date.now() >= sh.hideAt) return out;
+var list = (payload && payload.casters) || [];
+for (i = 0; i < list.length; i++) if (list[i] && list[i].visible !== false) out.push(list[i]);
+return out;
+}
+function tokenData(prof) {
+var t = (state && state.tournament) || {}, b = (state && state.blue) || {}, r = (state && state.red) || {};
+var cs = activeCasters(), ct = [], i;
+for (i = 0; i < cs.length; i++) ct.push({ name: cs[i].name || '', role: cs[i].role || '' });
+return {
+blue: { name: b.name || '', code: b.code || '', score: Number(b.score) || 0 },
+red: { name: r.name || '', code: r.code || '', score: Number(r.score) || 0 },
+game: displayGame(t), bo: Number(t.bestOf) || 1, stage: t.stage || '', tournament: t.name || '',
+season: t.season || '', date: t.date || '', casters: ct, theme: (prof && prof.theme) || {},
+seriesLabel: (prof && prof.seriesLabel) || (payload && payload.seriesLabel) || ''
+};
+}
+function resolveToken(key, tok) {
+if (key.indexOf('theme.') === 0) return tok.theme[key.slice(6)] || '';
+if (key === 'game' || key === 'bo' || key === 'stage' || key === 'tournament' || key === 'season' || key === 'date' || key === 'seriesLabel') {
+return String(tok[key] === undefined ? '' : tok[key]);
+}
+var p = key.split('.');
+if (p.length === 2 && (p[0] === 'blue' || p[0] === 'red') && (p[1] === 'name' || p[1] === 'code' || p[1] === 'score')) return String(tok[p[0]][p[1]]);
+if (p.length === 3 && p[0] === 'caster' && (p[2] === 'name' || p[2] === 'role')) {
+var c = tok.casters[(parseInt(p[1], 10) || 0) - 1];
+return c ? String(c[p[2]] || '') : '';
+}
+return '';
+}
+function resolve(tpl, tok) {
+var raw = String(tpl === undefined || tpl === null ? '' : tpl);
+var parts = raw.split(/(\s*(?:·|•|\/|\||,|–|—|-|\bvs\.?\b)\s*)/g), out = '', pending = '', i;
+for (i = 0; i < parts.length; i++) {
+if (i % 2 === 1) { pending = parts[i]; continue; }
+var val = parts[i].replace(/\{([A-Za-z0-9_.]+)\}/g, function (m, key) { return resolveToken(key, tok); });
+if (val.trim() !== '') {
+if (out !== '' && pending) out += pending;
+out += val;
+pending = '';
+}
+}
+return out.trim();
+}
+function relLum(hex) {
+var h = hexColor(hex);
+if (!h) return null;
+if (h.length === 4) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+var ch = function (i) {
+var c = parseInt(h.substr(i, 2), 16) / 255;
+return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
+}
+function contrast(a, b) {
+var l1 = relLum(a), l2 = relLum(b);
+if (l1 === null || l2 === null) return 0;
+if (l1 < l2) { var t = l1; l1 = l2; l2 = t; }
+return (l1 + 0.05) / (l2 + 0.05);
+}
+function autoContrast(prof, color, bg, minRatio) {
+var fg = theme(prof, color), bgc = theme(prof, bg), c = contrast(fg, bgc);
+if (c >= (minRatio || 3)) return fg;
+return contrast('#111318', bgc) >= contrast('#F3F8FB', bgc) ? '#111318' : '#F3F8FB';
+}
+function isMyanmar(s) { return /[\u1000-\u109F\uA9E0-\uA9FE\uAA60-\uAA7F\u116D0-\u116E3]/.test(String(s || '')); }
+function mediaUrl(id) {
+var m = payload && payload.media && payload.media[id];
+return m && DraftKit.isSafeUrl(m.url) ? m.url : '';
+}
+function slotMedia(key) {
+var list = (payload && payload.profile && payload.profile.branding) || [], i;
+for (i = 0; i < list.length; i++) if (list[i].key === key) return list[i].mediaId || '';
+return '';
+}
+function teamLogo(side) {
+var t = (state && state[side]) || {};
+if (t.logo && DraftKit.isSafeUrl(t.logo)) return t.logo;
+return mediaUrl(slotMedia(side === 'blue' ? 'blue_logo' : 'red_logo'));
+}
+function imgUrl(e) {
+var bind = e.bind || '', props = e.props || {}, id = '';
+if (bind === 'blue.logo') return teamLogo('blue');
+if (bind === 'red.logo') return teamLogo('red');
+if (props.mediaId) id = String(props.mediaId);
+else if (bind) {
+if (/^(season_logo|university_logo|university_logo2|sponsor_strip)$/.test(bind)) id = slotMedia(bind) || bind;
+else id = bind;
+}
+return mediaUrl(id);
+}
+function loadOne(url) {
+if (!url || images[url]) return;
+images[url] = { img: null, ok: false };
+var im = new Image();
+im.onload = function () {
+function done() { images[url] = { img: im, ok: true }; schedule(); }
+if (im.decode) im.decode().then(done, done); else done();
+};
+im.onerror = function () { images[url] = { img: im, ok: false }; };
+im.src = url;
+}
+function allUrls() {
+var prof = payload && payload.profile;
+if (!prof) return [];
+var urls = [], seen = {}, i, j;
+function add(u) { if (u && !seen[u] && !images[u]) { seen[u] = 1; urls.push(u); } }
+if (prof.mode === 'png' && prof.customFrame) add(mediaUrl(prof.customFrame));
+var els = prof.elements || [];
+for (i = 0; i < els.length; i++) {
+var e = els[i];
+if (e.type === 'image') add(imgUrl(e));
+else if (e.type === 'teamBlock') { add(teamLogo('blue')); add(teamLogo('red')); }
+else if (e.type === 'playerHeads') {
+var side = (String(e.bind || (e.props || {}).side || '').indexOf('red') === 0) ? 'red' : 'blue';
+var players = ((state && state[side]) || {}).players || [];
+for (var p = 0; p < players.length; p++) if (players[p] && players[p].headImg) add(players[p].headImg);
+}
+else if (e.type === 'casters') {
+var cs = (payload && payload.casters) || [];
+for (j = 0; j < cs.length; j++) add(mediaUrl(cs[j].photo));
+}
+}
+return urls;
+}
+function preload(urls) {
+return Promise.all(urls.map(function (u) {
+return new Promise(function (res) {
+var im = new Image();
+im.onload = function () {
+function done() { images[u] = { img: im, ok: true }; res(); }
+if (im.decode) im.decode().then(done, done); else done();
+};
+im.onerror = function () { images[u] = { img: im, ok: false }; res(); };
+im.src = u;
+});
+}));
+}
+function prep() {
+if (!payload || !state || !fontsReady) return;
+var my = ++prepSeq;
+preload(allUrls()).then(function () { if (my === prepSeq) schedule(); });
+}
+function schedule() {
+if (queued) return;
+queued = true;
+setTimeout(function () { queued = false; render(); }, 0);
+}
+function scheduleCasterTimer() {
+clearTimeout(casterTimer);
+var sh = (payload && payload.casterShow) || {};
+if (sh.visible && sh.hideAt && sh.hideAt > Date.now()) {
+casterTimer = setTimeout(schedule, Math.min(sh.hideAt - Date.now() + 40, 2147483000));
+}
+}
+function applyPayload(p) {
+if (!p || !p.profile) return;
+if (lastRev >= 0 && typeof p.rev === 'number' && p.rev < lastRev) return;
+if (typeof p.rev === 'number') lastRev = p.rev;
+payload = p;
+if (p.heads && typeof p.heads === 'object') {
+var hs = p.heads, seq = typeof hs.seq === 'number' ? hs.seq : -1;
+if (!headsState.init || seq >= headsState.seq) {
+headsState.seq = seq;
+headsState.visible = { blue: !!(hs.visible && hs.visible.blue), red: !!(hs.visible && hs.visible.red) };
+headsState.init = true;
+}
+}
+scheduleCasterTimer();
+prep();
+}
+function refetch() {
+fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
+}
+function addGrad(s, defs, grad, prof, w, h, userSpace) {
+var id = 'g' + (++uid);
+var lg = svg('linearGradient', { id: id, gradientUnits: userSpace ? 'userSpaceOnUse' : 'objectBoundingBox' });
+var ang = num(grad.angle, 90) * Math.PI / 180, dx = Math.sin(ang), dy = -Math.cos(ang);
+if (userSpace) {
+lg.setAttribute('x1', String(w / 2 - dx * w / 2)); lg.setAttribute('y1', String(h / 2 - dy * h / 2));
+lg.setAttribute('x2', String(w / 2 + dx * w / 2)); lg.setAttribute('y2', String(h / 2 + dy * h / 2));
+} else {
+lg.setAttribute('x1', String(0.5 - dx / 2)); lg.setAttribute('y1', String(0.5 - dy / 2));
+lg.setAttribute('x2', String(0.5 + dx / 2)); lg.setAttribute('y2', String(0.5 + dy / 2));
+}
+var stops = grad.stops || [], i;
+for (i = 0; i < stops.length; i++) {
+var st = stops[i] || {};
+lg.appendChild(svg('stop', { offset: String(clamp(num(st.at, 0), 0, 1)), 'stop-color': cssColor(prof, st.color, '#000') }));
+}
+defs.appendChild(lg);
+return 'url(#' + id + ')';
+}
+function svFill(s, defs, st, prof, w, h, userSpace, fb) {
+var fill = st.fill;
+if (fill === 'transparent' || fill === 'none') return 'none';
+if (fill === undefined || fill === null || fill === '') return fb || 'none';
+if (st.gradient && typeof st.gradient === 'object') return addGrad(s, defs, st.gradient, prof, w, h, userSpace);
+return cssColor(prof, fill, fb || 'none');
+}
+function ptStr(pts) { var out = [], i; for (i = 0; i < pts.length; i++) out.push(pts[i][0] + ',' + pts[i][1]); return out.join(' '); }
+function parsePoints(v) {
+var pts = [], parts, i, xy;
+if (typeof v === 'string') {
+parts = v.trim().split(/\s+/);
+for (i = 0; i < parts.length; i++) { xy = parts[i].split(','); if (xy.length === 2) pts.push([num(xy[0], 0), num(xy[1], 0)]); }
+} else if (Array.isArray(v)) {
+for (i = 0; i < v.length; i++) {
+var p = v[i];
+if (Array.isArray(p)) pts.push([num(p[0], 0), num(p[1], 0)]);
+else if (typeof p === 'string') { xy = p.split(','); if (xy.length === 2) pts.push([num(xy[0], 0), num(xy[1], 0)]); }
+}
+}
+return pts;
+}
+function chamferPts(x, y, w, h, tl, tr, br, bl) {
+var m = Math.min(w, h) / 2, pts = [];
+tl = clamp(tl, 0, m); tr = clamp(tr, 0, m); br = clamp(br, 0, m); bl = clamp(bl, 0, m);
+if (tl) pts.push([x + tl, y]); else pts.push([x, y]);
+if (tr) { pts.push([x + w - tr, y]); pts.push([x + w, y + tr]); } else pts.push([x + w, y]);
+if (br) { pts.push([x + w, y + h - br]); pts.push([x + w - br, y + h]); } else pts.push([x + w, y + h]);
+if (bl) { pts.push([x + bl, y + h]); pts.push([x, y + h - bl]); } else pts.push([x, y + h]);
+return pts;
+}
+function wrap(e) {
+var w = el('div', 'el');
+w.style.left = num(e.x, 0) + 'px'; w.style.top = num(e.y, 0) + 'px';
+w.style.width = Math.max(0, num(e.w, 0)) + 'px'; w.style.height = Math.max(0, num(e.h, 0)) + 'px';
+w.style.zIndex = String(Math.round(num(e.z, 0)));
+var op = num(e.opacity, 1);
+if (op < 1) w.style.opacity = String(clamp(op, 0, 1));
+var a = e.anchor || 'top-left', tx = 0, ty = 0;
+if (a === 'center') { tx = -50; ty = -50; }
+else if (a === 'top-center') tx = -50;
+else if (a === 'top-right') tx = -100;
+else if (a === 'bottom-left') ty = -100;
+else if (a === 'bottom-center') { tx = -50; ty = -100; }
+else if (a === 'bottom-right') { tx = -100; ty = -100; }
+var tr = '';
+if (tx || ty) tr += 'translate(' + tx + '%,' + ty + '%) ';
+if (num(e.rotation, 0)) tr += 'rotate(' + num(e.rotation, 0) + 'deg)';
+if (tr) w.style.transform = tr;
+return w;
+}
+function rWindow(e, prof) {
+var w = wrap(e), pr = e.props || {};
+if (pr.border) {
+var bw = num(pr.borderWidth, 2), s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
+var tl = num(pr.chamferTopLeft, 0), tr = num(pr.chamferTopRight, 0), br = num(pr.chamferBottomRight, 0), bl = num(pr.chamferBottomLeft, 0);
+var outer = chamferPts(0, 0, e.w, e.h, tl, tr, br, bl);
+var inner = chamferPts(bw, bw, e.w - bw * 2, e.h - bw * 2, Math.max(0, tl - bw), Math.max(0, tr - bw), Math.max(0, br - bw), Math.max(0, bl - bw));
+s.appendChild(svg('polygon', {
+points: ptStr(outer.concat(inner.slice().reverse())), 'fill-rule': 'evenodd',
+fill: cssColor(prof, pr.color || (e.style || {}).stroke, '{theme.trim}')
+}));
+w.appendChild(s);
+}
+return w;
+}
+function rShape(e, prof) {
+var st = e.style || {}, pr = e.props || {}, shape = pr.shape || 'rect';
+var w = wrap(e), s = svg('svg', {}), defs = svg('defs'), pts, fillW, fillH, userSpace = false, i;
+s.appendChild(defs);
+if (shape === 'polygon') {
+w.style.left = '0px'; w.style.top = '0px'; w.style.width = W + 'px'; w.style.height = H + 'px';
+s.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+pts = parsePoints(pr.points); fillW = W; fillH = H; userSpace = true;
+} else {
+s.setAttribute('viewBox', '0 0 ' + e.w + ' ' + e.h);
+fillW = e.w; fillH = e.h;
+if (shape === 'chamfer') {
+var dc = num(pr.chamfer, 0);
+pts = chamferPts(0, 0, e.w, e.h, num(pr.chamferTopLeft, dc), num(pr.chamferTopRight, dc), num(pr.chamferBottomRight, dc), num(pr.chamferBottomLeft, dc));
+} else if (shape === 'parallelogram') {
+var sk = num(pr.skew, Math.min(e.h * 0.35, e.w * 0.18));
+pts = [[sk, 0], [e.w, 0], [e.w - sk, e.h], [0, e.h]];
+} else if (shape === 'trapezoid') {
+var ins = num(pr.inset, e.w * 0.12);
+pts = [[ins, 0], [e.w - ins, 0], [e.w, e.h], [0, e.h]];
+} else {
+pts = [[0, 0], [e.w, 0], [e.w, e.h], [0, e.h]];
+}
+}
+s.setAttribute('width', '100%'); s.setAttribute('height', '100%');
+var attrs = { points: ptStr(pts), fill: svFill(s, defs, st, prof, fillW, fillH, userSpace) };
+var stroke = theme(prof, st.stroke);
+if (stroke && stroke !== 'none' && stroke !== 'transparent') {
+attrs.stroke = stroke; attrs['stroke-width'] = String(num(st.strokeWidth, 1)); attrs['stroke-linejoin'] = 'miter';
+}
+s.appendChild(svg('polygon', attrs));
+w.appendChild(s);
+return w;
+}
+function rPattern(e, prof) {
+var st = e.style || {}, pr = e.props || {}, w = wrap(e);
+var s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
+var defs = svg('defs'); s.appendChild(defs);
+var sp = Math.max(2, num(pr.spacing, 40)), th = Math.max(0, num(pr.thickness, 4)), ang = num(pr.angle, -30);
+var pid = 'p' + (++uid);
+var pat = svg('pattern', { id: pid, width: sp, height: sp, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(' + ang + ')' });
+var cols = Array.isArray(pr.colors) && pr.colors.length ? pr.colors : ['#FFFFFF', '{theme.purple}'], i;
+for (i = 0; i < cols.length; i++) {
+pat.appendChild(svg('rect', { x: i * sp / cols.length, y: 0, width: th, height: sp, fill: cssColor(prof, cols[i], '#fff') }));
+}
+defs.appendChild(pat);
+s.appendChild(svg('rect', {
+x: 0, y: 0, width: e.w, height: e.h, fill: 'url(#' + pid + ')',
+opacity: String(clamp(num(pr.opacity, 1) * num(st.opacity, 1), 0, 1))
+}));
+w.appendChild(s);
+return w;
+}
+function rImage(e, prof) {
+var url = imgUrl(e), rec = url ? images[url] : null, pr = e.props || {}, st = e.style || {};
+if (!url || !rec || !rec.ok) { if (url && !rec) loadOne(url); return null; }
+var w = wrap(e);
+w.style.display = 'flex'; w.style.alignItems = 'center'; w.style.justifyContent = 'center';
+if (pr.plate) {
+w.classList.add('plate');
+if (pr.plateTone === 'light') w.classList.add('light');
+if (pr.shadow) w.style.boxShadow = '0 6px 18px rgba(0, 0, 0, .45)';
+}
+var img = el('img');
+img.alt = ''; img.src = url; img.draggable = false;
+img.style.width = '100%'; img.style.height = '100%';
+img.style.objectFit = pr.fit === 'cover' ? 'cover' : (pr.fit === 'stretch' ? 'fill' : 'contain');
+img.style.objectPosition = (clamp(num(pr.focalX, 0.5), 0, 1) * 100) + '% ' + (clamp(num(pr.focalY, 0.5), 0, 1) * 100) + '%';
+var ms = num(st.maxSize, 0);
+if (ms > 0 && e.w > 0 && e.h > 0) {
+img.style.maxWidth = Math.min(ms, e.w) + 'px';
+img.style.maxHeight = Math.min(ms, e.h) + 'px';
+}
+w.appendChild(img);
+return w;
+}
+function rTeam(e, prof) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {}, bind = e.bind || 'blue';
+var side = bind.indexOf('red') === 0 ? 'red' : 'blue';
+var team = (state && state[side]) || {};
+var layout = pr.layout || 'logo-left';
+if (pr.autoFlip && (num(e.x, 0) + num(e.w, 0) / 2) > W / 2) {
+layout = layout === 'logo-left' ? 'logo-right' : (layout === 'logo-right' ? 'logo-left' : layout);
+}
+var showLogo = pr.showLogo !== false;
+var showCode = !!pr.showCode;
+var silver = '{theme.silver}';
+var fg = e.inkResolved ? cssColor(prof, e.inkResolved, '#111318') : autoContrast(prof, st.color, silver, 3);
+var size = Math.max(8, num(st.logoSize, 56));
+var box = el('div', 'tb');
+box.style.gap = Math.max(8, size * 0.2) + 'px';
+if (layout === 'stacked') {
+box.style.flexDirection = 'column'; box.style.justifyContent = 'center'; box.style.gap = '4px'; box.style.textAlign = 'center';
+} else if (layout === 'logo-right') {
+box.style.flexDirection = 'row-reverse'; box.style.justifyContent = 'flex-start'; box.style.textAlign = 'right';
+} else {
+box.style.justifyContent = 'flex-start'; box.style.textAlign = 'left';
+}
+if (showLogo) {
+var logo = el('div', 'tb-logo');
+logo.style.width = size + 'px'; logo.style.height = size + 'px';
+logo.style.display = 'flex'; logo.style.alignItems = 'center'; logo.style.justifyContent = 'center';
+var url = teamLogo(side);
+if (url && images[url] && images[url].ok) {
+var img = el('img'); img.alt = ''; img.src = url; img.draggable = false;
+img.style.width = '100%'; img.style.height = '100%'; img.style.objectFit = 'contain';
+logo.appendChild(img);
+} else {
+if (url && !images[url]) loadOne(url);
+var fb = el('div', 'tb-fallback', initials(team.name));
+fb.style.width = '100%'; fb.style.height = '100%';
+fb.style.fontSize = Math.round(size * 0.34) + 'px';
+fb.style.background = theme(prof, side === 'red' ? '{theme.redBase}' : '{theme.blueBase}') || '#333';
+fb.style.color = theme(prof, '{theme.silver}') || '#fff';
+logo.appendChild(fb);
+}
+box.appendChild(logo);
+}
+var txt = el('div', 'tb-txt'); txt.style.minWidth = '0'; txt.style.overflow = 'hidden';
+var nm = el('span', 'tb-name', team.name || '');
+nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = num(st.fontSize, 32) + 'px';
+nm.style.fontWeight = String(num(st.fontWeight, 800)); nm.style.color = fg;
+if (st.textShadow) nm.style.textShadow = String(st.textShadow);
+nm.style.display = 'inline-block'; nm.style.maxWidth = '100%';
+txt.appendChild(nm);
+if (showCode && team.code) {
+var cd = el('span', 'tb-code', team.code);
+cd.style.fontFamily = fstack(st.fontFamily); cd.style.fontSize = num(st.codeSize, 22) + 'px';
+cd.style.fontWeight = String(num(st.codeWeight, 700)); cd.style.color = fg;
+if (st.textShadow) cd.style.textShadow = String(st.textShadow);
+if (layout === 'stacked') cd.style.marginLeft = '0';
+txt.appendChild(cd);
+}
+box.appendChild(txt);
+w.appendChild(box);
+if (st.autoFit) {
+w._fit = function(){
+var max = num(st.fontSize, 32), minS = Math.max(20, num(st.minSize, 20));
+var s = max; nm.style.fontSize = s + 'px';
+var guard = 0;
+while (guard++ < 30 && s > minS && (nm.scrollWidth > txt.clientWidth || txt.scrollWidth > box.clientWidth)) {
+s -= 1; nm.style.fontSize = s + 'px';
+}
+};
+}
+return w;
+}
+function rScore(e, prof, tok) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {}, side = String(e.bind || pr.side || '').indexOf('red') === 0 ? 'red' : 'blue';
+var team = (state && state[side]) || {};
+var score = clamp(Math.floor(num(team.score, 0)), 0, 99), wins = winsNeeded(tok.bo);
+var mode = pr.style || 'pips';
+var color = e.inkResolved ? cssColor(prof, e.inkResolved, '#FFFFFF') : cssColor(prof, st.color, '#FFFFFF');
+var glow = theme(prof, st.glow);
+var box = el('div', 'score');
+box.style.color = color; box.style.gap = num(st.gap, 8) + 'px'; box.style.width = '100%'; box.style.height = '100%';
+if (pr.plate) {
+box.classList.add('score-plate');
+box.style.background = cssColor(prof, pr.plateFill || '#0A1530', '#0A1530');
+box.style.border = '1px solid ' + cssColor(prof, pr.plateStroke || 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.18)');
+box.style.borderRadius = '6px';
+box.style.padding = '2px 8px';
+box.style.boxSizing = 'border-box';
+}
+var pipStroke = cssColor(prof, pr.pipStroke || '#FFFFFF', '#FFFFFF');
+var pipStrokeW = num(pr.pipStrokeWidth, 2);
+var pipFilledStroke = cssColor(prof, pr.pipFilledStroke || '#FFFFFF', '#FFFFFF');
+var pipFilledStrokeW = num(pr.pipFilledStrokeWidth, 1.5);
+if (mode === 'both' || mode === 'numeral') {
+var nm = el('span', 'score-num', String(score));
+nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = num(st.fontSize, 38) + 'px';
+nm.style.fontWeight = String(num(st.fontWeight, 900)); nm.style.color = color;
+box.appendChild(nm);
+}
+if (mode !== 'numeral') {
+var pips = el('div', 'pips'), gap = Math.max(2, num(st.gap, 8) * 0.6);
+pips.style.gap = gap + 'px';
+var shape = pr.shape || 'diamond', size = Math.max(10, num(st.pipSize, 26));
+var shapeCls = shape === 'hexagon' ? 'hex' : (shape === 'rect' || shape === 'square' ? 'rect' : shape);
+var mp = !!pr.matchPoint && wins > 0 && score === wins - 1;
+if (score < lastScores[side]) winAnim[side] = -1;
+var freshWin = painted && score > lastScores[side] && winAnim[side] !== score;
+if (freshWin) winAnim[side] = score;
+lastScores[side] = score;
+if (mp) {
+pips.style.position = 'absolute'; pips.style.top = '0';
+pips.style.left = '0'; pips.style.right = '0'; pips.style.height = size + 'px';
+}
+for (var i = 0; i < wins; i++) {
+var cls = 'pip ' + shapeCls + (i < score ? ' on' : '') + (freshWin && i === score - 1 ? ' win-pop' : '');
+var pip = el('span', cls);
+if (shape === 'bar') { pip.style.width = Math.round(size * 1.5) + 'px'; pip.style.height = Math.max(4, Math.round(size * 0.42)) + 'px'; }
+else { pip.style.width = size + 'px'; pip.style.height = size + 'px'; }
+var on = i < score;
+if (shape !== 'hex') pip.style.boxSizing = 'border-box';
+pip.style.background = on ? color : 'transparent';
+if (shape !== 'bar' && shape !== 'hex') {
+pip.style.border = (on ? pipFilledStrokeW : pipStrokeW) + 'px solid ' + (on ? pipFilledStroke : pipStroke);
+}
+if (on) { pip.style.color = color; pip.style.boxShadow = '0 0 10px ' + (glow || color); }
+else pip.style.boxShadow = 'none';
+pips.appendChild(pip);
+}
+box.appendChild(pips);
+if (mp) {
+var lbl = el('div', 'mp-label', pr.labelMatchPoint || 'MATCH POINT');
+lbl.style.color = color;
+if (st.textShadow) lbl.style.textShadow = String(st.textShadow);
+lbl.style.fontFamily = fstack(st.fontFamily);
+box.appendChild(lbl);
+}
+}
+w.appendChild(box);
+return w;
+}
+function rPlate(e, prof, tok) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {};
+var inner = el('div', 'plate-in gp-in', resolve(pr.template === undefined ? 'GAME {game}' : pr.template, tok));
+inner.style.width = '100%'; inner.style.height = '100%'; inner.style.display = 'flex'; inner.style.alignItems = 'center'; inner.style.justifyContent = 'center';
+inner.style.fontFamily = fstack(st.fontFamily); inner.style.fontSize = num(st.fontSize, 20) + 'px';
+inner.style.fontWeight = String(num(st.fontWeight, 800));
+inner.style.color = e.inkResolved ? cssColor(prof, e.inkResolved, '#FFFFFF') : cssColor(prof, st.color, '#140C2E');
+if (st.textShadow) inner.style.textShadow = String(st.textShadow);
+inner.style.letterSpacing = num(st.letterSpacing, 0) + 'px'; inner.style.whiteSpace = 'nowrap'; inner.style.lineHeight = '1';
+if (st.gradient && typeof st.gradient === 'object') {
+var stops = st.gradient.stops || [], parts = [], i;
+for (i = 0; i < stops.length; i++) parts.push(cssColor(prof, stops[i].color, '#000') + ' ' + (clamp(num(stops[i].at, 0), 0, 1) * 100) + '%');
+inner.style.background = 'linear-gradient(' + num(st.gradient.angle, 90) + 'deg,' + parts.join(',') + ')';
+} else {
+inner.style.background = cssColor(prof, st.fill, '{theme.trim}');
+}
+var shape = pr.shape || 'plate';
+if (shape === 'parallelogram') inner.style.clipPath = 'polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)';
+else if (shape === 'pill') inner.style.borderRadius = '999px';
+else inner.style.borderRadius = '3px';
+if (pr.animate && lastGameKey && String(tok.game) !== lastGameKey) {
+inner.classList.add('pop');
+setTimeout(function () { inner.classList.remove('pop'); }, 600);
+}
+w.appendChild(inner);
+return w;
+}
+function initials(name) {
+var p = String(name || '').trim().split(/\s+/).filter(Boolean), o = '', i;
+for (i = 0; i < p.length && i < 2; i++) o += p[i].charAt(0);
+return (o || '?').toUpperCase();
+}
+function rCasters(e, prof, fits) {
+var list = activeCasters();
+if (!list.length) return null;
+var w = wrap(e), st = e.style || {}, pr = e.props || {}, fs = Math.max(16, num(st.fontSize, 22));
+var color = e.inkResolved ? cssColor(prof, e.inkResolved, '{theme.redText}') : cssColor(prof, st.color, '{theme.redText}');
+var mode = pr.mode === 'cards' ? 'cards' : 'line';
+var box = el('div', 'cast ' + (mode === 'cards' ? 'cast-cards' : 'cast-line'));
+var flow = el('div', 'cast-flow');
+flow.style.display = 'flex'; flow.style.alignItems = 'center'; flow.style.width = '100%';
+flow.style.justifyContent = 'center';
+box.style.overflow = 'hidden';
+var names = list.map(function (c) { return String(c.name || ''); }).join(' ');
+var lh = isMyanmar(names) ? Math.max(1.5, num(st.lineHeight, 1.5)) : num(st.lineHeight, 1.5);
+box.style.lineHeight = String(lh);
+flow.style.lineHeight = String(lh);
+if (st.label) {
+var lb = el('span', 'cast-label', String(st.label).toUpperCase());
+lb.style.fontFamily = fstack(st.fontFamily); lb.style.fontSize = Math.max(12, Math.round(fs * 0.76)) + 'px';
+lb.style.color = cssColor(prof, st.labelColor || '#FFFFFF', '#FFFFFF');
+lb.style.background = cssColor(prof, st.labelFill || '{theme.redBase}', '#8F2230');
+lb.style.padding = '3px 8px'; lb.style.borderRadius = '3px';
+lb.style.letterSpacing = '2px'; lb.style.fontWeight = '800'; lb.style.flex = '0 0 auto';
+lb.style.marginRight = mode === 'cards' ? '4px' : '12px';
+flow.appendChild(lb);
+}
+var textNodes = [];
+if (mode === 'cards') {
+var ps = Math.max(16, num(st.photoSize, 28));
+for (var i = 0; i < list.length; i++) {
+var c = list[i], card = el('div', 'cast-card');
+var ccol = hexColor(c.color) || theme(prof, '{theme.trim}') || '#4FD8FF';
+var ph = el('div', 'cast-photo');
+ph.style.width = ps + 'px'; ph.style.height = ps + 'px'; ph.style.flex = '0 0 auto';
+ph.style.borderRadius = '50%'; ph.style.border = '2px solid ' + ccol; ph.style.background = ccol;
+var purl = c.photo ? mediaUrl(c.photo) : '', prec = purl ? images[purl] : null;
+if (prec && prec.ok) {
+var pim = el('img'); pim.alt = ''; pim.src = purl; pim.draggable = false;
+pim.style.width = '100%'; pim.style.height = '100%'; pim.style.objectFit = 'cover'; pim.style.display = 'block';
+ph.style.background = 'transparent'; ph.appendChild(pim);
+} else {
+if (purl && !prec) loadOne(purl);
+var ini = el('div', '', initials(c.name));
+ini.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:' + Math.round(ps * 0.38) + 'px';
+ph.appendChild(ini);
+}
+card.appendChild(ph);
+var meta = el('div'); meta.style.display = 'flex'; meta.style.flexDirection = 'column'; meta.style.lineHeight = '1.05';
+var nm = el('span', '', c.name || '');
+nm.style.fontFamily = fstack(st.fontFamily); nm.style.fontSize = Math.round(fs * 0.78) + 'px';
+nm.style.fontWeight = '700'; nm.style.color = hexColor(c.color) || color; nm.style.whiteSpace = 'nowrap';
+if (st.textShadow) nm.style.textShadow = String(st.textShadow);
+textNodes.push(nm);
+meta.appendChild(nm);
+if (c.role) {
+var rl = el('span', 'cast-role', c.role);
+rl.style.fontFamily = fstack(st.fontFamily); rl.style.fontSize = Math.max(10, num(st.roleSize, 14)) + 'px';
+rl.style.color = color; rl.style.marginTop = '2px';
+meta.appendChild(rl);
+}
+card.appendChild(meta); flow.appendChild(card);
+}
+} else {
+for (var j = 0; j < list.length; j++) {
+if (j > 0) {
+var sep = el('span', 'cast-sep', st.separator === undefined ? ' \u25b8 ' : st.separator);
+sep.style.color = color; sep.style.fontSize = 'inherit';
+flow.appendChild(sep);
+}
+var c2 = list[j], n2 = el('span', '', c2.name || '');
+n2.style.fontFamily = fstack(st.fontFamily); n2.style.fontSize = fs + 'px';
+n2.style.fontWeight = String(num(st.fontWeight, 700)); n2.style.color = hexColor(c2.color) || color;
+if (st.textShadow) n2.style.textShadow = String(st.textShadow);
+n2.style.whiteSpace = 'nowrap';
+textNodes.push(n2);
+flow.appendChild(n2);
+}
+}
+box.appendChild(flow);
+if (fits) fits.push(function () {
+var minFs = Math.max(16, num(st.minSize, 16)), lo = minFs, hi = fs, k;
+function ok() { return flow.scrollWidth <= box.clientWidth + 1 && flow.scrollHeight <= box.clientHeight + 1; }
+if (!ok()) {
+for (k = 0; k < 7; k++) {
+var mid = (lo + hi) / 2;
+for (var t = 0; t < textNodes.length; t++) textNodes[t].style.fontSize = mid + 'px';
+if (ok()) lo = mid; else hi = mid;
+}
+for (var u = 0; u < textNodes.length; u++) textNodes[u].style.fontSize = Math.max(minFs, lo - 0.5) + 'px';
+}
+if (flow.scrollWidth > box.clientWidth + 1) {
+var dist = flow.scrollWidth - box.clientWidth;
+box.style.setProperty('--cast-dist', '-' + dist + 'px');
+box.classList.add('cast-scroll');
+flow.style.justifyContent = 'flex-start';
+}
+});
+w.appendChild(box);
+return w;
+}
+function rText(e, prof, tok, fits) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {}, raw = resolve(st.text || '', tok);
+if (pr.uppercaseLatin) raw = raw.replace(/[a-z]/g, function (c) { return c.toUpperCase(); });
+var align = pr.align === 'center' ? 'center' : (pr.align === 'right' ? 'right' : 'left');
+w.style.display = 'flex'; w.style.alignItems = 'center';
+w.style.justifyContent = align === 'center' ? 'center' : (align === 'right' ? 'flex-end' : 'flex-start');
+var fs = Math.max(4, num(st.fontSize, 20)), minFs = Math.min(fs, Math.max(4, num(st.minSize, fs * 0.5)));
+var lh = num(st.lineHeight, 1.2);
+if (isMyanmar(raw) && lh < 1.5) lh = 1.5;
+var inner = el('div', 'txt-in', raw);
+inner.style.fontFamily = fstack(st.fontFamily); inner.style.fontWeight = String(num(st.fontWeight, 600));
+inner.style.color = e.inkResolved ? cssColor(prof, e.inkResolved, '#FFFFFF') : cssColor(prof, st.color, '#FFFFFF');
+if (st.textShadow) inner.style.textShadow = String(st.textShadow);
+inner.style.letterSpacing = num(st.letterSpacing, 0) + 'px';
+inner.style.lineHeight = String(lh); inner.style.textAlign = align; inner.style.fontSize = fs + 'px';
+w.appendChild(inner);
+if (st.autoFit) {
+fits.push(function () {
+var lo = minFs, hi = fs, i, mid;
+function ok() { return inner.scrollWidth <= w.clientWidth + 1 && inner.scrollHeight <= w.clientHeight + 1; }
+if (ok()) return;
+for (i = 0; i < 7; i++) {
+mid = (lo + hi) / 2; inner.style.fontSize = mid + 'px';
+if (ok()) lo = mid; else hi = mid;
+}
+inner.style.fontSize = Math.max(4, lo - 0.5) + 'px';
+});
+}
+return w;
+}
+function rMinimap(e, prof) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {};
+var s = svg('svg', { viewBox: '0 0 ' + e.w + ' ' + e.h, width: '100%', height: '100%' });
+var pts = chamferPts(0, 0, e.w, e.h, num(pr.chamferTopLeft, 0), num(pr.chamferTopRight, 0),
+Math.max(num(pr.chamferBottomRight, 0), num(pr.cutBottomRight, 0)), num(pr.chamferBottomLeft, 0));
+var fill = theme(prof, st.fill);
+if (!fill || fill === 'transparent') fill = 'none';
+var attrs = { points: ptStr(pts), fill: fill };
+var stroke = theme(prof, st.stroke);
+if (stroke && stroke !== 'none' && stroke !== 'transparent') {
+attrs.stroke = stroke; attrs['stroke-width'] = String(num(st.strokeWidth, 2)); attrs['stroke-linejoin'] = 'miter';
+}
+s.appendChild(svg('polygon', attrs));
+w.appendChild(s);
+return w;
+}
+function playerSlots(side, pr) {
+var team = (state && state[side]) || {};
+var players = Array.isArray(team.players) ? team.players.slice() : [];
+var rows = Math.max(1, Math.min(10, Math.round(num(pr.rows, 5))));
+var out = [], order = pr.order || 'pick', i;
+if (order === 'custom' && Array.isArray(pr.customOrder) && pr.customOrder.length) {
+for (i = 0; i < rows; i++) {
+var v = pr.customOrder[i], idx = -1;
+if (typeof v === 'number') idx = v;
+else if (typeof v === 'string') {
+var sv = v.trim();
+if (/^\d+$/.test(sv)) idx = Number(sv) - 1;
+else {
+for (var k = 0; k < players.length; k++) if (players[k] && String(players[k].name || '') === sv) { idx = k; break; }
+}
+}
+out.push(idx >= 0 && idx < players.length ? players[idx] : (players[i] || null));
+}
+return out;
+}
+if (order === 'pick' && state && state.draft && state.draft.picks && Array.isArray(state.draft.picks[side])) {
+var picks = state.draft.picks[side].slice().sort(function (a, b) { return num(a.slot, 0) - num(b.slot, 0); });
+var used = {}, slotIdx = 0;
+for (i = 0; i < rows; i++) {
+var pick = picks[i], pidx = -1;
+while (slotIdx < picks.length && (picks[slotIdx].skipped || num(picks[slotIdx].playerIndex, -1) < 0)) slotIdx++;
+if (pick && !pick.skipped && typeof pick.playerIndex === 'number' && pick.playerIndex >= 0) pidx = pick.playerIndex;
+else if (slotIdx < picks.length) { pidx = picks[slotIdx].playerIndex; slotIdx++; }
+if (pidx >= 0 && pidx < players.length && !used[pidx]) { used[pidx] = true; out.push(players[pidx]); }
+else {
+var free = -1;
+for (var j = 0; j < players.length; j++) if (!used[j]) { free = j; break; }
+if (free >= 0) { used[free] = true; out.push(players[free]); }
+else out.push(null);
+}
+}
+return out;
+}
+for (var m = 0; m < rows; m++) out.push(players[m] || null);
+return out;
+}
+function rHUDCover(e, prof) {
+var st = e.style || {}, pr = e.props || {};
+var w = el('div', 'el hud-cover');
+w.style.left = '0px'; w.style.top = '0px'; w.style.width = W + 'px'; w.style.height = H + 'px';
+w.style.zIndex = String(Math.round(num(e.z, 0)));
+var op = num(e.opacity, 1); if (op < 1) w.style.opacity = String(clamp(op, 0, 1));
+var s = svg('svg', {}); s.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+s.setAttribute('width', '100%'); s.setAttribute('height', '100%');
+var pts;
+if (pr.shape === 'polygon' && pr.points) pts = parsePoints(pr.points);
+else if (num(pr.chamferLeft, 0) > 0) pts = chamferPts(num(e.x, 0), num(e.y, 0), num(e.w, 0), num(e.h, 0), num(pr.chamferLeft, 0), 0, 0, 0);
+else pts = [[num(e.x, 0), num(e.y, 0)], [num(e.x, 0) + num(e.w, 0), num(e.y, 0)], [num(e.x, 0) + num(e.w, 0), num(e.y, 0) + num(e.h, 0)], [num(e.x, 0), num(e.y, 0) + num(e.h, 0)]];
+var fill = cssColor(prof, st.fill, '{theme.redBase}');
+var attrs = { points: ptStr(pts), fill: fill };
+var stroke = cssColor(prof, st.stroke, 'transparent');
+if (stroke && stroke !== 'transparent' && stroke !== 'none') {
+attrs.stroke = stroke; attrs['stroke-width'] = String(num(st.strokeWidth, 3)); attrs['stroke-linejoin'] = 'miter';
+}
+s.appendChild(svg('polygon', attrs));
+w.appendChild(s);
+return w;
+}
+function headDistance(side, e) {
+var x = num(e.x, 0), size = num(e.w, 64);
+return side === 'red' ? (W - x + 24) : -(x + size + 24);
+}
+function applyHeadsInstant(side, show) {
+var ref = headRefs[side];
+if (!ref) return;
+if (headAnims[side]) {
+for (var a = 0; a < headAnims[side].anims.length; a++) { try { headAnims[side].anims[a].cancel(); } catch (err) { } }
+headAnims[side] = null;
+}
+var dist = headDistance(side, ref.e);
+ref.box.style.visibility = show ? 'visible' : 'hidden';
+for (var i = 0; i < ref.rows.length; i++) {
+ref.rows[i].style.transform = show ? 'translateX(0px)' : 'translateX(' + dist + 'px)';
+ref.rows[i].style.opacity = show ? '1' : '0';
+ref.rows[i].style.visibility = show ? 'visible' : 'hidden';
+}
+ref.visible = show;
+}
+function makeHeadFinish(side, targetShow) {
+return function () {
+var st = headAnims[side];
+if (!st || st.target !== targetShow) return;
+for (var i = 0; i < st.anims.length; i++) {
+if (st.anims[i].playState !== 'finished') return;
+}
+var ref = headRefs[side];
+if (!ref || targetShow) return;
+ref.box.style.visibility = 'hidden';
+for (var j = 0; j < ref.rows.length; j++) ref.rows[j].style.visibility = 'hidden';
+};
+}
+function animateHeads(side, show, instant) {
+var ref = headRefs[side];
+if (!ref) return;
+if (instant || !ref.rows.length || typeof ref.rows[0].animate !== 'function') {
+applyHeadsInstant(side, show);
+return;
+}
+var cur = headAnims[side];
+if (cur && cur.target !== show) {
+ref.box.style.visibility = 'visible';
+for (var r = 0; r < cur.anims.length; r++) { try { cur.anims[r].reverse(); } catch (err) { } }
+cur.target = show;
+ref.visible = show;
+return;
+}
+if (cur && cur.target === show) return;
+if (cur) {
+for (var c = 0; c < cur.anims.length; c++) { try { cur.anims[c].cancel(); } catch (e2) { } }
+headAnims[side] = null;
+}
+var dist = headDistance(side, ref.e), rows = ref.rows, n = rows.length;
+var dur = show ? 450 : 350;
+var ease = show ? 'cubic-bezier(.2,.8,.2,1)' : 'cubic-bezier(.5,0,.8,.4)';
+var anims = [];
+ref.box.style.visibility = 'visible';
+for (var j = 0; j < n; j++) {
+var row = rows[j];
+var idx = show ? j : (n - 1 - j);
+var delay = idx * (show ? 70 : 50);
+row.style.visibility = 'visible';
+var a = row.animate([
+{ transform: show ? 'translateX(' + dist + 'px)' : 'translateX(0px)', opacity: show ? 0 : 1 },
+{ transform: show ? 'translateX(0px)' : 'translateX(' + dist + 'px)', opacity: show ? 1 : 0 }
+], { duration: dur, delay: delay, easing: ease, fill: 'both' });
+a.onfinish = makeHeadFinish(side, show);
+anims.push(a);
+}
+headAnims[side] = { anims: anims, target: show };
+ref.visible = show;
+}
+function applyHeadsEvent(ev) {
+if (!ev || typeof ev !== 'object') return;
+var seq = typeof ev.seq === 'number' ? ev.seq : -1;
+if (headsState.init && seq >= 0 && headsState.seq >= 0 && seq < headsState.seq) return;
+if (seq >= 0) headsState.seq = seq;
+var next = { blue: !!(ev.visible && ev.visible.blue), red: !!(ev.visible && ev.visible.red) };
+var old = headsState.visible || {};
+headsState.visible = next;
+headsState.init = true;
+for (var i = 0; i < 2; i++) {
+var side = i === 0 ? 'blue' : 'red';
+if (!!old[side] !== !!next[side]) animateHeads(side, next[side], !!ev.instant);
+}
+}
+function lineupFor(side) {
+var lv = payload && payload.lineups && payload.lineups[side];
+if (lv && Array.isArray(lv.order) && lv.order.length >= 5) return lv;
+return null;
+}
+function playerHero(side, playerIndex) {
+var picks = (state && state.draft && state.draft.picks && state.draft.picks[side]) || [];
+for (var i = 0; i < picks.length; i++) {
+var l = picks[i];
+if (l && !l.skipped && Number(l.playerIndex) === Number(playerIndex) && l.heroId) return store.hero(l.heroId);
+}
+return null;
+}
+function rPlayerHeads(e, prof) {
+var w = wrap(e), st = e.style || {}, pr = e.props || {};
+var side = (String(e.bind || pr.side || 'blue').indexOf('red') === 0) ? 'red' : 'blue';
+var rows = Math.max(1, Math.min(10, Math.round(num(pr.rows, 5))));
+var gap = Math.max(0, num(st.gap, 6));
+var box = el('div', 'heads-col');
+box.style.width = '100%'; box.style.height = '100%'; box.style.display = 'flex'; box.style.flexDirection = 'column'; box.style.gap = gap + 'px';
+var team = (state && state[side]) || {};
+var players = Array.isArray(team.players) ? team.players : [];
+var lv = lineupFor(side);
+var slots = lv ? [] : playerSlots(side, pr);
+if (lv) {
+for (var q = 0; q < rows; q++) {
+var pi = Number(lv.order[q]);
+slots.push(pi >= 0 && pi < players.length ? players[pi] : null);
+}
+}
+var rowH = (num(e.h, 0) - gap * (rows - 1)) / rows;
+var rowNodes = [], showBadge = payload && payload.heroBadge === true;
+for (var i = 0; i < rows; i++) {
+var row = el('div', 'head-row');
+var p = slots[i];
+var src = p && (p.headImg || p.head || p.img || '');
+src = src ? String(src) : '';
+var slotKey = (p ? (p.name || '') : '') + '|' + src;
+var prevKey = headKeys[e.id + ':' + i];
+if (prevKey !== undefined && prevKey !== slotKey) row.classList.add('head-in');
+headKeys[e.id + ':' + i] = slotKey;
+row.style.height = Math.max(10, rowH) + 'px';
+row.style.borderRadius = num(st.radius, 8) + 'px';
+row.style.overflow = 'hidden';
+row.style.border = (num(st.strokeWidth, 2)) + 'px solid ' + cssColor(prof, st.stroke, side === 'red' ? '{theme.red}' : '{theme.blue}');
+row.style.background = cssColor(prof, st.bg, 'rgba(0,0,0,0.25)');
+row.style.display = 'flex'; row.style.alignItems = 'center'; row.style.justifyContent = 'center';
+row.style.willChange = 'transform, opacity';
+if (src && images[src] && images[src].ok) {
+var img = el('img'); img.alt = ''; img.draggable = false; img.src = src;
+img.style.width = '100%'; img.style.height = '100%'; img.style.objectFit = 'cover'; img.style.objectPosition = '50% 20%';
+row.appendChild(img);
+} else {
+if (src && !images[src]) loadOne(src);
+var sil = el('div');
+sil.style.width = '62%'; sil.style.height = '68%'; sil.style.borderRadius = '50% 50% 45% 45%';
+sil.style.background = 'rgba(255,255,255,0.18)';
+sil.style.boxShadow = '0 18px 0 -2px rgba(255,255,255,0.10)';
+row.appendChild(sil);
+}
+var hpi = lv ? Number(lv.order[i]) : players.indexOf(p);
+var hero = p ? playerHero(side, hpi) : null;
+if (hero && showBadge) {
+var badge = el('div', 'head-badge');
+var bt = store.heroThumb(hero);
+if (bt && DraftKit.isSafeUrl(bt)) {
+var bimg = el('img'); bimg.alt = hero.name || ''; bimg.src = bt; badge.appendChild(bimg);
+} else badge.textContent = String(hero.name || '?').charAt(0).toUpperCase();
+badge.title = hero.name || '';
+row.appendChild(badge);
+}
+rowNodes.push(row);
+box.appendChild(row);
+}
+w.appendChild(box);
+headRefs[side] = { box: box, rows: rowNodes, e: e };
+var vis = !!(headsState.visible && headsState.visible[side]);
+applyHeadsInstant(side, vis);
+return w;
+}
+function rLowerThird(e, prof, tok) {
+var w = wrap(e), st=e.style||{}, pr=e.props||{};
+var raw = resolve(String(st.text || ''), tok).trim();
+if (!raw) return null;
+var box = el('div');
+box.style.width='100%'; box.style.height='100%'; box.style.display='flex'; box.style.alignItems='center'; box.style.padding='0 20px';
+box.style.background = cssColor(prof, st.fill || 'rgba(11,17,24,0.86)', 'rgba(11,17,24,0.86)');
+box.style.border = '1px solid ' + cssColor(prof, st.stroke || '{theme.trim}', '{theme.trim}');
+box.style.color = cssColor(prof, st.color || '{theme.text}', '#fff');
+box.style.fontFamily = fstack(st.fontFamily);
+box.style.fontSize = num(st.fontSize,24)+'px';
+box.style.fontWeight = String(num(st.fontWeight,700));
+box.style.overflow='hidden'; box.style.whiteSpace='nowrap';
+box.textContent = raw;
+w.appendChild(box);
+return w;
+}
+function customFrame(prof) {
+var url = mediaUrl(prof.customFrame), rec = url ? images[url] : null;
+if (!rec || !rec.ok) { if (url && !rec) loadOne(url); return null; }
+var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, width: '100%', height: '100%' });
+s.setAttribute('class', 'el');
+var win = null, els = prof.elements || [], i;
+for (i = 0; i < els.length; i++) if (els[i].type === 'window') { win = els[i]; break; }
+var defs = svg('defs'), mid = 'm' + (++uid);
+var mask = svg('mask', { id: mid, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: W, height: H });
+mask.appendChild(svg('rect', { x: 0, y: 0, width: W, height: H, fill: '#fff' }));
+if (win) mask.appendChild(svg('rect', { x: win.x, y: win.y, width: win.w, height: win.h, fill: '#000' }));
+defs.appendChild(mask); s.appendChild(defs);
+var im = svg('image', { href: url, x: 0, y: 0, width: W, height: H, preserveAspectRatio: 'none' });
+im.setAttribute('mask', 'url(#' + mid + ')');
+s.appendChild(im);
+s.style.left = '0px'; s.style.top = '0px'; s.style.width = W + 'px'; s.style.height = H + 'px'; s.style.zIndex = '0';
+return s;
+}
+function testPattern(prof) {
+var c = el('canvas', 'el layer'), x = c.getContext('2d'), i, gx, gy;
+c.width = W; c.height = H;
+c.style.width = W + 'px'; c.style.height = H + 'px'; c.style.zIndex = '9999';
+if (!x) return c;
+x.fillStyle = 'rgba(10, 7, 24, 0.86)'; x.fillRect(0, 0, W, H);
+x.lineWidth = 1;
+for (gx = 0; gx <= W; gx += 60) {
+x.strokeStyle = gx % 240 === 0 ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.09)';
+x.beginPath(); x.moveTo(gx + 0.5, 0); x.lineTo(gx + 0.5, H); x.stroke();
+}
+for (gy = 0; gy <= H; gy += 60) {
+x.strokeStyle = gy % 240 === 0 ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.09)';
+x.beginPath(); x.moveTo(0, gy + 0.5); x.lineTo(W, gy + 0.5); x.stroke();
+}
+var trim = theme(prof, '{theme.trim}') || '#4FD8FF';
+x.setLineDash([12, 10]); x.strokeStyle = trim; x.lineWidth = 3;
+x.strokeRect(96, 54, W - 192, H - 108); x.setLineDash([]);
+x.strokeStyle = 'rgba(255, 255, 255, 0.55)'; x.lineWidth = 2;
+x.beginPath(); x.moveTo(W / 2 - 40, H / 2); x.lineTo(W / 2 + 40, H / 2); x.moveTo(W / 2, H / 2 - 40); x.lineTo(W / 2, H / 2 + 40); x.stroke();
+var win = null, els = prof.elements || [];
+for (i = 0; i < els.length; i++) if (els[i].type === 'window') { win = els[i]; break; }
+x.textBaseline = 'top';
+x.font = '700 30px "Chakra Petch", "Noto Sans Myanmar", sans-serif'; x.fillStyle = '#FFFFFF';
+x.fillText('FRAME TEST PATTERN', 112, 74);
+x.font = '600 22px "Chakra Petch", "Noto Sans Myanmar", sans-serif'; x.fillStyle = trim;
+x.fillText(W + ' \u00d7 ' + H + '  ·  SAFE AREA 5%', 112, 112);
+if (win) {
+x.strokeStyle = trim; x.lineWidth = 4; x.strokeRect(win.x + 2, win.y + 2, win.w - 4, win.h - 4);
+x.font = '700 22px "Chakra Petch", sans-serif'; x.fillStyle = trim;
+x.fillText('GAME WINDOW ' + win.x + ',' + win.y + '  ' + win.w + ' \u00d7 ' + win.h, win.x + 14, win.y + 14);
+var gs = prof.guides || [];
+x.setLineDash([10, 8]); x.lineWidth = 2; x.font = '600 18px "Chakra Petch", "Noto Sans Myanmar", sans-serif';
+for (i = 0; i < gs.length; i++) {
+var g = gs[i], rx = win.x + g.x0 / 100 * win.w, ry = win.y + g.y0 / 100 * win.h;
+var rw = (g.x1 - g.x0) / 100 * win.w, rh = (g.y1 - g.y0) / 100 * win.h;
+x.strokeStyle = 'rgba(255, 122, 214, 0.9)'; x.strokeRect(rx, ry, rw, rh);
+x.fillStyle = 'rgba(255, 122, 214, 0.95)';
+x.fillText(g.name || g.id || '', rx + 6, ry + 6);
+}
+x.setLineDash([]);
+}
+return c;
+}
+function renderEl(e, prof, tok, fits) {
+switch (e.type) {
+case 'window': return rWindow(e, prof);
+case 'shape': return rShape(e, prof);
+case 'pattern': return rPattern(e, prof);
+case 'image': return rImage(e, prof);
+case 'teamBlock': return rTeam(e, prof);
+case 'score': return rScore(e, prof, tok);
+case 'gamePlate': return rPlate(e, prof, tok);
+case 'casters': return rCasters(e, prof, fits);
+case 'text': return rText(e, prof, tok, fits);
+case 'minimapFrame': return rMinimap(e, prof);
+case 'playerHeads': return rPlayerHeads(e, prof);
+case 'lowerThird': return rLowerThird(e, prof, tok);
+case 'hudCover': return rHUDCover(e, prof);
+}
+return null;
+}
+function render() {
+if (!payload || !state) return;
+var prof = payload.profile, tok = tokenData(prof), i, k;
+clear(root); uid = 0; headRefs = {}; headAnims = {};
+if (payload.testPattern) {
+root.appendChild(testPattern(prof));
+} else {
+if (prof.mode === 'png' && prof.customFrame) {
+var cf = customFrame(prof);
+if (cf) root.appendChild(cf);
+}
+var els = (prof.elements || []).slice().sort(function (a, b) { return num(a.z, 0) - num(b.z, 0); });
+var fits = [];
+for (i = 0; i < els.length; i++) {
+var e = els[i];
+if (!e || e.visible === false) continue;
+var node = renderEl(e, prof, tok, fits);
+if (node) root.appendChild(node);
+}
+for (k = 0; k < fits.length; k++) fits[k]();
+lastGameKey = String(tok.game);
+}
+if (!painted) { painted = true; stage.classList.add('ready'); }
+}
+function fit() {
+var w = window.innerWidth || W, h = window.innerHeight || H;
+var s = Math.min(w / W, h / H), x = (w - W * s) / 2, y = (h - H * s) / 2;
+stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
+}
+window.addEventListener('resize', fit);
+fit();
+function fontsDone() {
+if (!document.fonts || !document.fonts.load) return Promise.resolve();
+var faces = [
+'500 20px "Chakra Petch"', '600 20px "Chakra Petch"', '700 20px "Chakra Petch"', '800 20px "Chakra Petch"',
+'700 20px "Orbitron"', '900 20px "Orbitron"', '700 20px "Oxanium"', '800 20px "Oxanium"', '900 20px "Oxanium"',
+'400 20px "Noto Sans Myanmar"', '700 20px "Noto Sans Myanmar"'
+];
+return Promise.all(faces.map(function (f) {
+return document.fonts.load(f).catch(function () { });
+})).then(function () { return document.fonts.ready; }).catch(function () { });
+}
+store.on('frame', applyPayload);
+store.on('frame-heads', applyHeadsEvent);
+store.on('update', function () {
+if (store.state) { state = store.state; prep(); }
+});
+store.on('connection', function (info) {
+if (info && info.connected) {
+if (prevConn) refetch();
+prevConn = true;
+}
+});
+fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
+fontsDone().then(function () { fontsReady = true; prep(); });
+store.start();
+})();
+</script>
 </body>
 
 </html>

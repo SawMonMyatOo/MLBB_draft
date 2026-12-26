@@ -629,8 +629,11 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
   `new Function` — dynamic DOM is built with `createElement`, `textContent` and
   attributes only;
 - every `$('id')` lookup in `admin.js` must match an `id` present in `index.html`;
-- overlay pages stay under a 40 KB JavaScript budget each (inline + referenced scripts;
-  the frame renderer has a 64 KB budget), with self-hosted fonts only;
+- overlay pages stay under a 42 KB JavaScript budget each (inline + referenced scripts;
+  the frame renderer has a 68 KB budget), with self-hosted fonts only;
+- `/control` is served by the same server and protected by the same admin token as `/`;
+  its script also only uses `createElement`/`textContent` and `$('id')` lookups that
+  exist in `control.html`;
 - `frame.html` keeps the game window transparent (no opaque backdrop) and displays
   `max(1, gameNo)` on the game plate.
 
@@ -670,3 +673,153 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
   libwebp-tools (the Docker image includes it) to store WebP instead.
 - **`mlbb-draft optimize` warns about oversized files** — extremely noisy art may stay
   above its target even at the smallest dimension; the table still prints real savings.
+
+---
+
+## Manual acceptance checklist — sixth follow-up (`/frame` v3, contrast, cover, lineups, portraits, `/control`)
+
+Run `go vet ./... && go test ./... -count=1` first, then start the server with a test
+`DATA_DIR` (copy an existing v2 `data/` folder to exercise the schema migration) and
+check each item in a normal browser plus OBS. The Playwright-independent Go tests cover
+the contrast math, classifier, lineups, heads API and page invariants; the items below
+need eyes on real pixels.
+
+### 1. `/frame` v3 layout and bottom strip
+- [ ] Start the server with an existing v2 data dir. Open Admin → Frame. The migration
+  notice lists the changes (stage/tournament moved to the bottom strip, `buttons`
+  removed from protected zones, `buttons` cover target added, red `hudCover` added and
+  casters moved inside, pip plates, `ink:auto` resolved). A `<id>.v2.json` backup exists
+  in the data dir. Undo restores the v2 profile.
+- [ ] Bottom strip: `{tournament} · {stage}` is white on dark navy, Latin text
+  UPPERCASE, ≥30 px (autoFit floor 20 px), 3 px trim line above. Clear the tournament or
+  stage token and confirm the separator disappears instead of leaving `·` or double
+  spaces. Try a long tournament name (40+ chars) and confirm it shrinks but stays readable.
+- [ ] Blue band: only series pips plus the optional short `seriesLabel` (empty by
+  default). Pips sit on opaque dark-navy plates; empty pips are a 2 px white/paper
+  outline; won pips are filled team colour with a 1.5 px white outline + glow. Place the
+  frame over a bright game HUD and confirm pips stay ≥3:1 distinguishable.
+- [ ] `hudCover` panel: red-side panel at x 1420–1920 / y 135–225 with a 24 px left
+  chamfer and trim outline. Overlay it on a live/paused game HUD: it fully hides the
+  default button cluster at x 1432–1912 / y 135–215 with at least 8 px margin and never
+  covers a protected zone. Move/resize it over the minimap or top strip and save: the
+  request fails with 422 `FRAME_COVERS_HUD` and the editor explains which protected zone
+  was hit.
+- [ ] Shrink the cover so it no longer covers a target + 8 px. Saving still succeeds
+  (HTTP 200 with a `COVER_INCOMPLETE` warning) and the warning appears in the contrast
+  card and publish report; it never blocks publishing. `hud-cover` is allowed inside the
+  transparent window (the validator only allows minimap border, player heads, toasts and
+  the cover there).
+- [ ] Casters: the label plate and names sit inside the red cover panel, white, ≥22 px,
+  Burmese names use line-height ≥1.5 and autoFit down to 16 px (crossfade/scroll only
+  when the line actually overflows). Remove all visible casters: names and label hide but
+  the red panel stays on screen. Add 2 long Burmese names and one long Latin name.
+
+### 2. Cover targets and calibration
+- [ ] Frame → Cover targets lists the `buttons` target with name, x/y/w/h and window
+  percentages. Edit a value: the percentage mirror updates. “Fit cover to targets” grows
+  the `hudCover` to the active target + 8 px margin (chamfer preserved).
+- [ ] Select the reference phone preset in Calibration. Its matching cover target is
+  loaded into the working copy (not saved until you save). Run “Analyze” on a reference
+  capture: a `suggestedCoverTargets` entry appears and “Apply suggested cover target”
+  copies it into the working copy only; running Analyze never changes the live frame by
+  itself.
+- [ ] Add a new cover target with “Add cover target”, point the `hudCover` at it and save.
+
+### 3. Contrast engine (pixels, all five trim presets)
+Run the frame over **each** trim preset — Ice Cyan, Silver/White, Violet, Emerald, Amber —
+and inspect a frame containing a 24-character team name, a Burmese caster name and a long
+tournament line:
+- [ ] Ice Cyan, Violet, Emerald, Amber: team names are white/paper with dark backing,
+  bottom-strip text stays white on navy, game plate stays white on navy, pip plates keep
+  their team fill.
+- [ ] Silver/White: team names resolve to dark ink (not white on white), efficient
+  contrast remains ≥4.5 normal text / ≥3.0 for large or bold text.
+- [ ] White casters on the dark-red `hudCover` panel are ≥4.5:1 and stay legible over a
+  bright game HUD (solid panel).
+- [ ] Frame → Contrast engine badge shows `ALL PASS` after “Fix contrast” and
+  `N WARNING(S)` when an element was forced to a colour that fails. “Refresh report”
+  reloads `GET /api/frame/contrast-report`. Publishing with failures asks a non-blocking
+  “Publish live with N contrast warnings?” confirmation, refreshes the report after
+  publish, and warnings never block publishing.
+- [ ] Changing the theme re-runs the engine on save; `ink:auto` elements are stored as
+  concrete colours afterwards. Editor live badge updates while editing colours.
+- [ ] Regression: manually set a team name to low-contrast colours (e.g. white on
+  silver), save and confirm the engine flags/resolves it instead of silently accepting
+  the bad pair. Render an element over a gradient/pattern/custom PNG and confirm the
+  resolved ink is chosen against every stop/midpoint/highlight/16×9 sample.
+
+### 4. Player heads, lineups and `/control`
+- [ ] Fresh server start, new game and Reset Draft: heads are hidden (`frame.heads`
+  visible false). Admin → Frame → Player heads → live controls toggle Blue/Red/Both; the
+  OBS `/frame` source animates Blue sliding in from the left edge and Red from the right
+  (450 ms, stagger top→bottom 70 ms, fade 0→1), and hides reverse bottom→top (350 ms,
+  stagger 50 ms, ends `visibility:hidden`). The canvas itself is never hidden by any
+  admin control.
+- [ ] Toggle a side mid-animation: it reverses smoothly from its current position
+  (Web Animations API), with no jump or flash.
+- [ ] Refresh an OBS browser source while a side is already visible: it appears at its
+  final position immediately with no animation (`instant:true`).
+- [ ] Hotkeys Alt+1 (Blue), Alt+2 (Red), Alt+H (Both) work in admin and on `/control`.
+  Change them in the hotkey inputs, save, reload and confirm the new keys stick
+  (localStorage); `/` no longer triggers anything unexpectedly while typing in an input.
+- [ ] Auto-hide N seconds: show heads, wait N seconds; they hide via SSE. Auto-show on
+  game number change: Next Game shows both sides. “Show player heads by default after
+  reset” starts them visible after Reset Draft. Promote a different team code to test.
+- [ ] Admin → Player heads → Lineup: switch Blue/Red; row# / drag handle / head /
+  player+role / hero avatar+name render; the preview has the “PREVIEW VS IN-GAME”
+  reference backdrop with five row guides. When a side is hidden on air its rows are
+  ghosted at 50% with a dashed outline and a `HIDDEN ON AIR` chip (admin-only; not in
+  `/frame`). The hero badge is always shown in admin preview; turn “Hero badge on air”
+  off and confirm the OBS frame renders heads without badges, then on and confirm badges.
+- [ ] Lineup modes: Draft order (default) follows pick lock `PlayerIndex`; Player number
+  is 1–5; Lane order is EXP/Jungle/Mid/Gold/Roam; Custom drag reorders rows and saves
+  `{"mode":"custom","order":[…]}`; By in-game heroes lists only that team's five locked
+  picks, disables already-used heroes, and POSTs `heroIds` (the server derives order).
+  Try before all 5 picks → 409 `DRAFT_INCOMPLETE`; try a non-picked hero → 409
+  `HERO_NOT_PICKED`. Lock a pick and confirm the paired hero follows `PlayerIndex` even
+  after Swap Sides (team identity, not side).
+- [ ] Next Game / Reset Draft resets lineups to current game; tick “Keep lineup order”
+  (admin or `/control`) and confirm the latest order carries forward. “Copy from previous
+  game” copies the latest earlier-game lineup for the team into the current game.
+- [ ] `/control`: requires admin login when `ADMIN_TOKEN` is set (redirects to `/login`),
+  shows large-touch Blue/Red/Both toggles with live state, hotkey config, compact lineup
+  with drag/ghost/chip and Apply/Copy previous, and a draft snapshot line. State stays in
+  sync with admin and OBS via SSE.
+
+### 5. Quick search reset
+- [ ] Type `fre` in Quick Ban/Pick → `Freya` appears. Confirm a pick: after the success
+  toast the search box is empty, the × button hides, the list re-renders all heroes
+  (role chip and sort preserved by default) and focus is back in the search box. With
+  “Reset role chip to ALL after lock” ON the role chip resets to ALL instead.
+- [ ] Cancel the confirm dialog: the search text and focused state are preserved.
+  Force a server rejection (e.g. another operator locks the same hero / STALE_STEP): the
+  text stays. An external step change (SSE from another admin) does not clear the text.
+- [ ] × clears the field and refocuses; Esc clears when the field is focused; `/` from
+  anywhere outside an open dialog focuses the search. The quick counter updates on every
+  keystroke.
+
+### 6. Hero avatars vs portraits and import
+- [ ] Quick-pick grid, lock dialog combobox, role chips and head badges use the square
+  `avatar`. Pick slots, ban slots, `/display`, `/loading` cards and the confirm dialog's
+  large preview use the `portrait` art. Existing migrated heroes show `icon only` chips
+  and the Hero Pool “Missing portraits” panel instead of stretched square icons.
+- [ ] “Fetch missing portraits” / “Fetch all” / checkbox-select + “Fetch selected” start a
+  background job; the progress bar and message advance through `/api/jobs/{id}` and the
+  grid refreshes when done. Retry on a missing row and “Upload / edit” open the right UI.
+- [ ] Hero editor: avatar preview (square) and portrait/crop preview are separate; crop
+  sliders preview the portrait. A manual upload is never overwritten by Fetch all/selected
+  unless “Overwrite my edits” is ticked, and never touches edited fields unless the
+  overwrite option is set. `portraitKind` shows `art`, `icon-fallback` or `manual`.
+- [ ] CLI: `mlbb-draft import-heroes --portraits-only --dry-run` lists what would be
+  fetched without writing; `--portraits-only --force` refetches icon-fallback entries and
+  leaves manual portraits alone. Check the resulting portrait files are ≤640 px wide WebP
+  (≤90 KB, cutout ≤130 KB) and avatars are square icons or 256×256 face crops.
+
+### 7. Manual OBS acceptance
+- [ ] Scene with game capture + `/frame` Browser Source (1920×1080, transparent
+  background, no custom CSS): cover hides the in-game button cluster over live game,
+  minimap and top bar stay visible, heads slide in/out over gameplay, pip plates and
+  bottom strip stay readable, no operator-only UI (test pattern, ghost chips, warnings)
+  is visible on air.
+- [ ] `/display` and `/loading` still update through the same SSE stream; pick/ban art
+  fills the slots; loading cards show portraits.

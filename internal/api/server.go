@@ -148,6 +148,13 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/frame/working", s.admin(s.handleFrameDiscardWorking))
 	m.HandleFunc("POST /api/frame/publish", s.admin(s.handleFramePublish))
 	m.HandleFunc("POST /api/frame/testpattern", s.admin(s.handleFrameTestPattern))
+	m.HandleFunc("GET /api/frame/contrast-report", s.admin(s.handleFrameContrastReport))
+	m.HandleFunc("GET /api/frame/heads", s.handleFrameHeads)
+	m.HandleFunc("POST /api/frame/heads", s.admin(s.handleFrameHeadsSet))
+	m.HandleFunc("POST /api/frame/heads/toggle", s.admin(s.handleFrameHeadsToggle))
+	m.HandleFunc("PUT /api/lineup/{side}", s.admin(s.handleLineupPut))
+	m.HandleFunc("POST /api/lineup/{side}/by-heroes", s.admin(s.handleLineupByHeroes))
+	m.HandleFunc("POST /api/lineup/{side}/copy-previous", s.admin(s.handleLineupCopyPrevious))
 	m.HandleFunc("GET /api/frame/calibration", s.handleFrameCalibration)
 	m.HandleFunc("POST /api/frame/calibration/analyze", s.admin(s.handleFrameCalibrationAnalyze))
 	m.HandleFunc("GET /api/frame/migrations", s.admin(s.handleFrameMigrations))
@@ -200,6 +207,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/heroes/check", s.admin(s.cmdHeroCheck))
 	m.HandleFunc("POST /api/heroes/import", s.admin(s.handleHeroImport))
 	m.HandleFunc("GET /api/heroes/available", s.handleHeroesAvailable)
+	m.HandleFunc("POST /api/heroes/portraits/fetch", s.admin(s.handlePortraitFetch))
 	m.HandleFunc("GET /api/jobs/{id}", s.admin(s.handleJob))
 	m.HandleFunc("GET /api/assets/stats", s.admin(s.handleAssetsStats))
 	m.HandleFunc("POST /api/assets/optimize", s.admin(s.handleOptimize))
@@ -214,6 +222,8 @@ func (s *Server) routes() {
 
 	// Pages and static files.
 	m.HandleFunc("GET /{$}", s.handleIndex)
+	m.HandleFunc("GET /control", s.handleControl)
+	m.HandleFunc("GET /control.html", s.handleControl)
 	m.HandleFunc("GET /display", s.page("display.html"))
 	m.HandleFunc("GET /display.html", s.page("display.html"))
 	m.HandleFunc("GET /loading", s.page("loading.html"))
@@ -406,6 +416,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveWeb(w, r, "index.html", "no-store")
+}
+
+// handleControl serves the quick operator page. It mutates live on-air heads
+// and lineups, so it is protected by the admin token like the main panel.
+func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
+	if s.token != "" && !s.isAdmin(r) {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	s.serveWeb(w, r, "control.html", "no-store")
 }
 
 func (s *Server) page(name string) http.HandlerFunc {
@@ -717,6 +737,15 @@ func writeServiceError(w http.ResponseWriter, err error, log *slog.Logger) {
 			"code":    "FRAME_COVERS_HUD",
 			"details": cover.Violations,
 		})
+		return
+	}
+	var le *draft.LineupError
+	if errors.As(err, &le) {
+		status := http.StatusBadRequest
+		if le.Code == "HERO_NOT_PICKED" || le.Code == "DRAFT_INCOMPLETE" || le.Code == "NO_PREVIOUS_LINEUP" {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]any{"error": le.Message, "code": le.Code})
 		return
 	}
 	status, code, msg := classifyError(err)

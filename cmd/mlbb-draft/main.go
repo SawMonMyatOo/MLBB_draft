@@ -245,7 +245,8 @@ func cmdImportHeroes(args []string, stdout, stderr io.Writer) int {
 	refreshImages := fs.Bool("refresh-images", false, "with --file: download source portraits again and replace local images")
 	prune := fs.Bool("prune", false, "with --file: remove catalog heroes that are not present in the source")
 	dryRun := fs.Bool("dry-run", false, "report what would change without writing files or downloading images")
-	force := fs.Bool("force", false, "overwrite fields the admin edited by hand")
+	force := fs.Bool("force", false, "overwrite fields the admin edited by hand (or refetch existing portrait art with --portraits-only)")
+	portraitsOnly := fs.Bool("portraits-only", false, "only fetch/repair hero portrait art for the existing catalog")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -256,6 +257,24 @@ func cmdImportHeroes(args []string, stdout, stderr io.Writer) int {
 	if *sourceFile == "" && *source != "" && *source != "official" && *source != "fandom" {
 		// Backwards compatibility: a file path or URL is a legacy source.
 		*sourceFile = *source
+	}
+	if *portraitsOnly {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		sum, err := importer.FetchPortraits(ctx, importer.PortraitFetchOptions{
+			DataDir: *data, Force: *force, DryRun: *dryRun, OverwriteEdits: *force,
+			Logf: func(format string, a ...any) { fmt.Fprintf(stdout, format+"\n", a...) },
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, "import-heroes:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "portraits: %d total, %d fetched, %d skipped, %d missing, %d failed, %d changed\n",
+			sum.Total, sum.Fetched, sum.Skipped, sum.Missing, sum.Failed, sum.Changed)
+		for _, w := range sum.Warnings {
+			fmt.Fprintln(stdout, "warning:", w)
+		}
+		return 0
 	}
 	if *sourceFile != "" {
 		return importHeroesFile(*sourceFile, *data, !*noImages, *refreshImages, *prune, *dryRun, stdout, stderr)

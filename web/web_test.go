@@ -9,11 +9,12 @@ import (
 
 // maxOverlayJS is the per-page JavaScript budget (inline scripts plus
 // referenced local scripts) for the OBS overlays. The frame overlay is a full
-// profile renderer (shapes, gradients, score pips, casters, tokens), so it has
-// its own slightly larger budget.
+// profile renderer (shapes, gradients, score pips, player heads, casters,
+// tokens), so it has its own larger budget; the display overlay's optional
+// frame-trim sync adds a small amount over the original 40 KB budget.
 const (
-	maxOverlayJS      = 40 * 1024
-	maxFrameOverlayJS = 64 * 1024
+	maxOverlayJS      = 42 * 1024
+	maxFrameOverlayJS = 68 * 1024
 )
 
 var (

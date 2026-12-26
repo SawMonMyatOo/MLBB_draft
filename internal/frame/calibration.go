@@ -171,11 +171,11 @@ func AnalyzeCapture(req AnalyzeRequest) (CalibrationResult, error) {
 		})
 	}
 	return CalibrationResult{
-		Preset: req.Preset,
-		Window: win,
-		Frame:  FrameSettings{TopHeight: top, BottomHeight: bot, LinkBottom: link},
-		OBS:    obs,
+		Preset:                  req.Preset,
+		Window:                  win,
+		Frame:                   FrameSettings{TopHeight: top, BottomHeight: bot, LinkBottom: link},
+		OBS:                     obs,
 		SuggestedProtectedZones: zones,
-		Applied: false,
+		Applied:                 false,
 	}, nil
 }

@@ -92,7 +92,9 @@ func TestMigrateUpgradesLegacyDefaultTheme(t *testing.T) {
 	if elByID(t, &out, "window").Type != TypeWindow {
 		t.Fatal("upgraded profile lost the game window")
 	}
-	if out.Frame.TopHeight != 135 { t.Fatalf("frame=%+v", out.Frame) }
+	if out.Frame.TopHeight != 135 {
+		t.Fatalf("frame=%+v", out.Frame)
+	}
 	// A recoloured custom v1 profile keeps its colours but is migrated to v2 structure.
 	custom := DefaultProfile()
 	custom.SchemaVersion = 1
@@ -102,8 +104,12 @@ func TestMigrateUpgradesLegacyDefaultTheme(t *testing.T) {
 	if got.Theme["blue"] != "#0000FF" {
 		t.Fatalf("custom theme overwritten: %q", got.Theme["blue"])
 	}
-	if got.SchemaVersion != SchemaVersion { t.Fatalf("schema=%d", got.SchemaVersion) }
-	if len(got.Protected) == 0 { t.Fatal("protected zones missing") }
+	if got.SchemaVersion != SchemaVersion {
+		t.Fatalf("schema=%d", got.SchemaVersion)
+	}
+	if len(got.Protected) == 0 {
+		t.Fatal("protected zones missing")
+	}
 }
 
 func elByID(t *testing.T, p *Profile, id string) *Element {
@@ -177,14 +183,18 @@ func validTable(t *testing.T) []struct {
 		{"image bad fit", func(p *Profile) { elByID(t, p, "seasonLogo").Props["fit"] = "tile" }, false},
 		{"image focal out of range", func(p *Profile) { elByID(t, p, "seasonLogo").Props["focalX"] = 2.0 }, false},
 		{"minimap bad shape", func(p *Profile) { elByID(t, p, "minimapFrame").Props["shape"] = "blob" }, false},
-		{"pattern zero spacing", func(p *Profile) { p.Elements = append(p.Elements, Element{ID:"pat",Type:TypePattern,Name:"P",Visible:true,Opacity:1,Anchor:"top-left",X:0,Y:0,W:100,H:20,Props:map[string]any{"spacing":0.0}}) }, false},
-		{"pattern negative thickness", func(p *Profile) { p.Elements = append(p.Elements, Element{ID:"pat2",Type:TypePattern,Name:"P2",Visible:true,Opacity:1,Anchor:"top-left",X:0,Y:0,W:100,H:20,Props:map[string]any{"thickness":-1.0}}) }, false},
+		{"pattern zero spacing", func(p *Profile) {
+			p.Elements = append(p.Elements, Element{ID: "pat", Type: TypePattern, Name: "P", Visible: true, Opacity: 1, Anchor: "top-left", X: 0, Y: 0, W: 100, H: 20, Props: map[string]any{"spacing": 0.0}})
+		}, false},
+		{"pattern negative thickness", func(p *Profile) {
+			p.Elements = append(p.Elements, Element{ID: "pat2", Type: TypePattern, Name: "P2", Visible: true, Opacity: 1, Anchor: "top-left", X: 0, Y: 0, W: 100, H: 20, Props: map[string]any{"thickness": -1.0}})
+		}, false},
 		{"guide out of order", func(p *Profile) { p.Guides[0].X0 = 50; p.Guides[0].X1 = 10 }, false},
 		{"guide out of bounds", func(p *Profile) { p.Guides[0].Y1 = 150 }, false},
 		{"duplicate guide id", func(p *Profile) { p.Guides[1].ID = p.Guides[0].ID }, false},
 		{"protected zone out of bounds", func(p *Profile) { p.Protected[0].X = 9999 }, false},
 		{"duplicate protected zone id", func(p *Profile) { p.Protected[1].ID = p.Protected[0].ID }, false},
-		{"window must start at x0", func(p *Profile) { elByID(t,p,"window").X = 10 }, false},
+		{"window must start at x0", func(p *Profile) { elByID(t, p, "window").X = 10 }, false},
 		{"window y must match topHeight", func(p *Profile) { p.Frame.TopHeight = 100 }, false},
 		{"branding duplicate key", func(p *Profile) { p.Branding[1].Key = p.Branding[0].Key }, false},
 		{"branding bad fit", func(p *Profile) { p.Branding[0].Fit = "tile" }, false},

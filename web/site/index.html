@@ -59,6 +59,7 @@
         <div class="side-label">Broadcast</div>
         <a class="side-item" href="#tournament" data-section="tournament">Tournament Info</a>
         <a class="side-item" href="#display" data-section="display">Display Settings</a>
+        <a class="side-item" href="#frame" data-section="frame">Broadcast Frame</a>
         <a class="side-item" href="#data" data-section="data">Data &amp; Backup</a>
       </nav>
       <div class="side-foot">
@@ -671,6 +672,142 @@
               <a class="btn btn-gold btn-sm" id="btnOpenFrame" href="/frame" target="_blank" rel="noopener">Open ↗</a>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ============ BROADCAST FRAME ============ -->
+      <section class="section" id="sec-frame" data-section="frame">
+        <div class="section-head">
+          <div>
+            <h1>Broadcast Frame</h1>
+            <p>Transparent 1920 × 1080 overlay for OBS. Edits go to a working copy until you publish; the live frame
+              never changes until then.</p>
+          </div>
+        </div>
+
+        <div class="card" id="frameProfileCard">
+          <div class="card-title">Profile</div>
+          <div class="url-row">
+            <div class="url-label">Frame profile</div>
+            <div class="url-input-row">
+              <select class="inp" id="frameProfileSel" aria-label="Frame profile"></select>
+              <button class="btn btn-ghost btn-sm" id="btnFrameNew" type="button">New</button>
+            </div>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold" id="btnFrameSave" type="button">Save working copy</button>
+            <button class="btn btn-gold" id="btnFramePublish" type="button">Publish live</button>
+            <button class="btn btn-ghost" id="btnFrameDiscard" type="button">Discard working copy</button>
+          </div>
+          <p class="hint" id="frameStatus">Loading frame…</p>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Calibration test pattern</div>
+              <div class="toggle-desc">Only for OBS window alignment. Never shown together with the live frame.</div>
+            </div>
+            <label class="switch"><input id="frameTestPattern" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+        </div>
+
+        <div class="card" id="frameGeometryCard">
+          <div class="card-title">Frame geometry</div>
+          <p class="hint">The game window is transparent and spans the full width. Top frame ends at topHeight; the
+            bottom frame starts at bottomHeight above the canvas bottom.</p>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Top height (px)</span>
+              <input class="inp" id="frameTopHeight" type="number" min="0" max="1080" step="1"></label>
+            <label class="field"><span class="lbl">Bottom height (px)</span>
+              <input class="inp" id="frameBottomHeight" type="number" min="0" max="1080" step="1"></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Link bottom height</div>
+              <div class="toggle-desc">Keep the bottom band height fixed when the top height changes</div>
+            </div>
+            <label class="switch"><input id="frameLinkBottom" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <p class="hint" id="frameWindowInfo">Window: x=0, y=135, 1920 × 849</p>
+        </div>
+
+        <div class="card" id="frameThemeCard">
+          <div class="card-title">Trim &amp; theme</div>
+          <p class="hint">Trim is the frame accent color. Gold is no longer the default; Aether / Ice Cyan is.</p>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Trim preset</span>
+              <select class="inp" id="frameTrimPreset"></select></label>
+            <label class="field"><span class="lbl">Trim color</span>
+              <input class="inp" id="frameTrimColor" type="color" value="#4FD8FF"></label>
+          </div>
+          <p class="hint" id="frameTrimWarn" hidden></p>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Apply trim color to draft overlays</div>
+              <div class="toggle-desc">Off by default. When on, the display overlay accent follows the frame trim color.</div>
+            </div>
+            <label class="switch"><input id="frameApplyTrim" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+        </div>
+
+        <div class="card" id="frameZonesCard">
+          <div class="card-title">Protected HUD zones</div>
+          <p class="hint">No frame element may cover these in-game HUD areas. Saving or publishing returns
+            422 FRAME_COVERS_HUD unless an element explicitly overrides it.</p>
+          <div id="frameZones"></div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnFrameAddZone" type="button">Add zone</button>
+            <button class="btn btn-gold btn-sm" id="btnFrameSaveZones" type="button">Save zones</button>
+          </div>
+        </div>
+
+        <div class="card" id="frameHeadsCard">
+          <div class="card-title">Player heads</div>
+          <p class="hint">Head cutouts are 256 × 256 WebP (≤ 20 KB). Missing heads fall back to a silhouette. Order
+            mapping: pick slot, player number, or custom player numbers per row (1–5, comma separated).</p>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Blue order</span>
+              <select class="inp" id="frameHeadsOrderBlue">
+                <option value="pick">Pick slot</option><option value="player">Player number</option><option value="custom">Custom</option>
+              </select></label>
+            <label class="field"><span class="lbl">Blue custom order</span>
+              <input class="inp" id="frameHeadsCustomBlue" type="text" placeholder="1,2,3,4,5"></label>
+            <label class="field"><span class="lbl">Red order</span>
+              <select class="inp" id="frameHeadsOrderRed">
+                <option value="pick">Pick slot</option><option value="player">Player number</option><option value="custom">Custom</option>
+              </select></label>
+            <label class="field"><span class="lbl">Red custom order</span>
+              <input class="inp" id="frameHeadsCustomRed" type="text" placeholder="1,2,3,4,5"></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnFrameSaveHeads" type="button">Save head mapping</button>
+          </div>
+        </div>
+
+        <div class="card" id="frameCalCard">
+          <div class="card-title">Calibration analyzer</div>
+          <p class="hint">Measure a reference capture and get OBS crop / position / scale plus suggested protected
+            zones. Suggestions are never applied automatically.</p>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Reference capture</span>
+              <select class="inp" id="frameCalPreset"></select></label>
+            <label class="field"><span class="lbl">Capture width</span>
+              <input class="inp" id="frameCalW" type="number" min="16" step="1"></label>
+            <label class="field"><span class="lbl">Capture height</span>
+              <input class="inp" id="frameCalH" type="number" min="16" step="1"></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnFrameAnalyze" type="button">Analyze</button>
+          </div>
+          <pre class="hint" id="frameCalResult" style="white-space:pre-wrap"></pre>
+          <div class="stat-actions" id="frameCalApplyRow" hidden>
+            <button class="btn btn-ghost btn-sm" id="btnFrameApplyZones" type="button">Apply suggested zones</button>
+          </div>
+        </div>
+
+        <div class="card" id="frameMigrationCard">
+          <div class="card-title">Migration &amp; undo</div>
+          <p class="hint">Older schema v1 profiles are backed up as &lt;id&gt;.v1.json before migration. Undo restores
+            the original v1 layout; Migrate upgrades it again.</p>
+          <div id="frameMigrationList"></div>
         </div>
       </section>
 

@@ -388,7 +388,9 @@ func TestFrameWorkingCopyPublish(t *testing.T) {
 	if imgEl == nil {
 		t.Fatal("image element missing")
 	}
-	if imgEl.Props == nil { imgEl.Props = map[string]any{} }
+	if imgEl.Props == nil {
+		imgEl.Props = map[string]any{}
+	}
 	imgEl.Props["mediaId"] = "m-example"
 	resp, b = doJSON(t, http.MethodPut, base+"/api/frame/working", "", edited)
 	if resp.StatusCode != http.StatusOK {
@@ -429,9 +431,13 @@ func TestFrameWorkingCopyPublish(t *testing.T) {
 	}
 	hasBind := false
 	for _, e := range evPayload.Profile.Elements {
-		if e.Type == frame.TypeImage && e.Props != nil && e.Props["mediaId"] == "m-example" { hasBind = true }
+		if e.Type == frame.TypeImage && e.Props != nil && e.Props["mediaId"] == "m-example" {
+			hasBind = true
+		}
 	}
-	if !hasBind { t.Fatal("published event lost element media binding") }
+	if !hasBind {
+		t.Fatal("published event lost element media binding")
+	}
 	fp := getFrame(t, env)
 	if fp.Profile.Name != "Working title" || fp.Rev != evPayload.Rev {
 		t.Fatalf("live after publish = %+v", fp)

@@ -225,6 +225,16 @@ func (s *Server) handleFramePutWorking(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rev": rev})
 }
 
+// handleFrameDiscardWorking implements DELETE /api/frame/working?id=.
+func (s *Server) handleFrameDiscardWorking(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if err := s.svc.FrameDiscardWorking(id); err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rev": s.svc.FrameRev()})
+}
+
 // handleFramePublish implements POST /api/frame/publish. Body {"id": "..."}
 // is optional and defaults to the active profile. Publishing copies the
 // working copy live and emits one SSE "frame" event.
@@ -259,6 +269,60 @@ func (s *Server) handleFrameTestPattern(w http.ResponseWriter, r *http.Request) 
 	}
 	payload := s.svc.FrameSetTestPattern(*req.On)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "on": *req.On, "frame": payload})
+}
+
+// handleFrameCalibration implements GET /api/frame/calibration: reference
+// presets, live frame geometry, protected zones and trim presets. Public-safe
+// (no operator-only information).
+func (s *Server) handleFrameCalibration(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.svc.FrameCalibrationData())
+}
+
+// handleFrameCalibrationAnalyze implements POST /api/frame/calibration/analyze.
+// It returns OBS crop/position/scale and suggested protected zones; nothing is
+// applied automatically (result.applied is always false).
+func (s *Server) handleFrameCalibrationAnalyze(w http.ResponseWriter, r *http.Request) {
+	var req frame.AnalyzeRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	out, err := s.svc.FrameAnalyzeCapture(req)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": out})
+}
+
+// handleFrameMigrations implements GET /api/frame/migrations (admin).
+func (s *Server) handleFrameMigrations(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"backups": s.svc.FrameMigrationBackups()})
+}
+
+// handleFrameMigrationUndo implements POST /api/frame/migrations/{id}/undo.
+func (s *Server) handleFrameMigrationUndo(w http.ResponseWriter, r *http.Request) {
+	p, err := s.svc.FrameUndoMigration(r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "profile": p, "rev": s.svc.FrameRev(),
+		"backups": s.svc.FrameMigrationBackups(),
+	})
+}
+
+// handleFrameMigrateProfile implements POST /api/frame/profiles/{id}/migrate.
+func (s *Server) handleFrameMigrateProfile(w http.ResponseWriter, r *http.Request) {
+	p, err := s.svc.FrameMigrateProfile(r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "profile": p, "rev": s.svc.FrameRev(),
+		"backups": s.svc.FrameMigrationBackups(),
+	})
 }
 
 // --- Series -----------------------------------------------------------------

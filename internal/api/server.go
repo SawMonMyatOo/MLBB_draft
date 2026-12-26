@@ -145,8 +145,14 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/frame/profiles/{id}/export", s.handleFrameExport)
 	m.HandleFunc("POST /api/frame/import", s.admin(s.handleFrameImport))
 	m.HandleFunc("PUT /api/frame/working", s.admin(s.handleFramePutWorking))
+	m.HandleFunc("DELETE /api/frame/working", s.admin(s.handleFrameDiscardWorking))
 	m.HandleFunc("POST /api/frame/publish", s.admin(s.handleFramePublish))
 	m.HandleFunc("POST /api/frame/testpattern", s.admin(s.handleFrameTestPattern))
+	m.HandleFunc("GET /api/frame/calibration", s.handleFrameCalibration)
+	m.HandleFunc("POST /api/frame/calibration/analyze", s.admin(s.handleFrameCalibrationAnalyze))
+	m.HandleFunc("GET /api/frame/migrations", s.admin(s.handleFrameMigrations))
+	m.HandleFunc("POST /api/frame/migrations/{id}/undo", s.admin(s.handleFrameMigrationUndo))
+	m.HandleFunc("POST /api/frame/profiles/{id}/migrate", s.admin(s.handleFrameMigrateProfile))
 
 	// Series control (scores, game number, best-of).
 	m.HandleFunc("POST /api/series/score", s.admin(s.handleSeriesScore))
@@ -707,8 +713,8 @@ func writeServiceError(w http.ResponseWriter, err error, log *slog.Logger) {
 	var cover *frame.HUDCoverError
 	if errors.As(err, &cover) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"error": cover.Error(),
-			"code":  "FRAME_COVERS_HUD",
+			"error":   cover.Error(),
+			"code":    "FRAME_COVERS_HUD",
 			"details": cover.Violations,
 		})
 		return

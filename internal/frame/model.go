@@ -5,14 +5,14 @@
 package frame
 
 import (
-	"strconv"
-	"time"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // SchemaVersion is the current FrameProfile layout.
@@ -190,15 +190,15 @@ type Profile struct {
 	// ApplyTrimToOverlays is off by default: when true, the active trim color
 	// also tints the draft/display overlays.
 	ApplyTrimToOverlays bool            `json:"applyTrimToOverlays,omitempty"`
-	Elements      []Element         `json:"elements"`
-	Guides        []Guide           `json:"guides"`
-	Protected     []ProtectedZone   `json:"protectedZones,omitempty"`
-	Branding      []BrandSlot       `json:"branding"`
-	Sponsors      SponsorSettings   `json:"sponsors"`
-	UpdatedAt     int64             `json:"updatedAt,omitempty"`
-	MigratedFrom  int               `json:"migratedFromSchemaVersion,omitempty"`
-	MigrationNote string            `json:"migrationNote,omitempty"`
-	MigrationAt   int64             `json:"migrationAt,omitempty"`
+	Elements            []Element       `json:"elements"`
+	Guides              []Guide         `json:"guides"`
+	Protected           []ProtectedZone `json:"protectedZones,omitempty"`
+	Branding            []BrandSlot     `json:"branding"`
+	Sponsors            SponsorSettings `json:"sponsors"`
+	UpdatedAt           int64           `json:"updatedAt,omitempty"`
+	MigratedFrom        int             `json:"migratedFromSchemaVersion,omitempty"`
+	MigrationNote       string          `json:"migrationNote,omitempty"`
+	MigrationAt         int64           `json:"migrationAt,omitempty"`
 }
 
 // ThemeKeys are the recolorable tokens elements reference as {theme.KEY}.
@@ -286,10 +286,18 @@ func DefaultTrimPresets() map[string]string {
 }
 
 func ApplyTrimPreset(theme map[string]string, hex string) map[string]string {
-	if theme == nil { theme = map[string]string{} }
+	if theme == nil {
+		theme = map[string]string{}
+	}
 	out := map[string]string{}
-	for k,v := range theme { out[k]=v }
-	for k,v := range DefaultTheme() { if strings.TrimSpace(out[k])=="" { out[k]=v } }
+	for k, v := range theme {
+		out[k] = v
+	}
+	for k, v := range DefaultTheme() {
+		if strings.TrimSpace(out[k]) == "" {
+			out[k] = v
+		}
+	}
 	out["trim"] = hex
 	out["gold"] = hex
 	out["trimLight"] = lightenHex(hex, 0.45)
@@ -300,39 +308,65 @@ func ApplyTrimPreset(theme map[string]string, hex string) map[string]string {
 }
 
 func lightenHex(hex string, amt float64) string {
-	r,g,b,ok := parseHexColor(hex); if !ok { return hex }
-	to := func(c float64) int { v := c + (255-c)*amt; if v<0 {v=0}; if v>255 {v=255}; return int(v+0.5) }
+	r, g, b, ok := parseHexColor(hex)
+	if !ok {
+		return hex
+	}
+	to := func(c float64) int {
+		v := c + (255-c)*amt
+		if v < 0 {
+			v = 0
+		}
+		if v > 255 {
+			v = 255
+		}
+		return int(v + 0.5)
+	}
 	return fmt.Sprintf("#%02X%02X%02X", to(r), to(g), to(b))
 }
 func hexToRGBA(hex string, a float64) string {
-	r,g,b,ok := parseHexColor(hex); if !ok { return fmt.Sprintf("rgba(79,216,255,%.2f)", a) }
+	r, g, b, ok := parseHexColor(hex)
+	if !ok {
+		return fmt.Sprintf("rgba(79,216,255,%.2f)", a)
+	}
 	return fmt.Sprintf("rgba(%d, %d, %d, %.2f)", int(r+0.5), int(g+0.5), int(b+0.5), a)
 }
-func parseHexColor(s string) (float64,float64,float64,bool) {
-	s=strings.TrimSpace(s)
-	if len(s)==4 && s[0]=='#' { s = "#" + string([]byte{s[1],s[1],s[2],s[2],s[3],s[3]}) }
-	if len(s)!=7 || s[0]!='#' { return 0,0,0,false }
-	b,err := hexDecode(s[1:]); if err!=nil || len(b)!=3 { return 0,0,0,false }
-	return float64(b[0]),float64(b[1]),float64(b[2]),true
+func parseHexColor(s string) (float64, float64, float64, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) == 4 && s[0] == '#' {
+		s = "#" + string([]byte{s[1], s[1], s[2], s[2], s[3], s[3]})
+	}
+	if len(s) != 7 || s[0] != '#' {
+		return 0, 0, 0, false
+	}
+	b, err := hexDecode(s[1:])
+	if err != nil || len(b) != 3 {
+		return 0, 0, 0, false
+	}
+	return float64(b[0]), float64(b[1]), float64(b[2]), true
 }
-func hexDecode(s string) ([]byte,error) {
+func hexDecode(s string) ([]byte, error) {
 	out := make([]byte, len(s)/2)
-	for i:=0;i<len(out);i++ {
+	for i := 0; i < len(out); i++ {
 		var v byte
-		for j:=0;j<2;j++ {
+		for j := 0; j < 2; j++ {
 			c := s[i*2+j]
 			var d byte
 			switch {
-			case c>='0'&&c<='9': d=c-'0'
-			case c>='a'&&c<='f': d=c-'a'+10
-			case c>='A'&&c<='F': d=c-'A'+10
-			default: return nil, fmt.Errorf("bad hex")
+			case c >= '0' && c <= '9':
+				d = c - '0'
+			case c >= 'a' && c <= 'f':
+				d = c - 'a' + 10
+			case c >= 'A' && c <= 'F':
+				d = c - 'A' + 10
+			default:
+				return nil, fmt.Errorf("bad hex")
 			}
 			v = v*16 + d
 		}
-		out[i]=v
+		out[i] = v
 	}
-	return out,nil
+	return out, nil
 }
 
 // DefaultBranding lists the named logo slots (section 8.2).
@@ -455,10 +489,18 @@ func Migrate(p Profile) Profile {
 			p.Theme[k] = v
 		}
 	}
-	if strings.TrimSpace(p.Theme["trim"]) == "" { p.Theme["trim"] = p.Theme["gold"] }
-	if strings.TrimSpace(p.Theme["trimLight"]) == "" { p.Theme["trimLight"] = p.Theme["goldLight"] }
-	if strings.TrimSpace(p.Theme["trimGlow"]) == "" { p.Theme["trimGlow"] = p.Theme["goldGlow"] }
-	if p.ID == "" && p.Name != "" { p.ID = slugify(p.Name) }
+	if strings.TrimSpace(p.Theme["trim"]) == "" {
+		p.Theme["trim"] = p.Theme["gold"]
+	}
+	if strings.TrimSpace(p.Theme["trimLight"]) == "" {
+		p.Theme["trimLight"] = p.Theme["goldLight"]
+	}
+	if strings.TrimSpace(p.Theme["trimGlow"]) == "" {
+		p.Theme["trimGlow"] = p.Theme["goldGlow"]
+	}
+	if p.ID == "" && p.Name != "" {
+		p.ID = slugify(p.Name)
+	}
 	// A v1 profile has no frame settings: derive them from its window before
 	// normalizing so custom top/bottom geometry survives migration.
 	if p.Frame.TopHeight <= 0 {
@@ -468,11 +510,15 @@ func Migrate(p Profile) Profile {
 			p.Frame.LinkBottom = true
 		}
 	}
-	if p.Frame.TopHeight <= 0 { p.Frame.TopHeight = DefaultFrameSettings().TopHeight }
+	if p.Frame.TopHeight <= 0 {
+		p.Frame.TopHeight = DefaultFrameSettings().TopHeight
+	}
 	if p.Frame.BottomHeight < 0 || p.Frame.TopHeight+p.Frame.BottomHeight > CanvasHeight {
 		p.Frame.BottomHeight = DefaultFrameSettings().BottomHeight
 	}
-	if !p.Frame.LinkBottom && p.Frame.BottomHeight == 0 { p.Frame.LinkBottom = true }
+	if !p.Frame.LinkBottom && p.Frame.BottomHeight == 0 {
+		p.Frame.LinkBottom = true
+	}
 	// normalize window geometry to editable frame settings
 	SyncWindowToFrame(&p)
 
@@ -480,7 +526,9 @@ func Migrate(p Profile) Profile {
 		if upgradeLegacyDefaultTheme(&p) {
 			if def := DefaultProfile(); def.ID == p.ID {
 				theme := map[string]string{}
-				for k, v := range p.Theme { theme[k] = v }
+				for k, v := range p.Theme {
+					theme[k] = v
+				}
 				p.Elements = def.Elements
 				p.Guides = def.Guides
 				p.Protected = def.Protected
@@ -489,7 +537,9 @@ func Migrate(p Profile) Profile {
 				p.Frame = def.Frame
 				p.Theme = theme
 				p.MigratedFrom = from
-				if p.MigratedFrom == 0 { p.MigratedFrom = 1 }
+				if p.MigratedFrom == 0 {
+					p.MigratedFrom = 1
+				}
 				p.MigrationAt = time.Now().UnixMilli()
 				p.MigrationNote = "Auto-migrated v1 profile to v2 Aether layout; review player heads and protected zones."
 				p.SchemaVersion = SchemaVersion
@@ -502,15 +552,23 @@ func Migrate(p Profile) Profile {
 				if hasWin && e.Type != TypeWindow && e.Type != TypeMinimapFrame && e.Type != TypePlayerHeads && e.Type != TypeLowerThird {
 					if e.W >= win.W-2 && e.H >= win.H-2 && e.X <= win.X+2 && e.Y <= win.Y+2 {
 						name := strings.ToLower(e.Name + " " + e.ID)
-						if strings.Contains(name, "tint") || strings.Contains(name, "wash") || strings.Contains(name, "overlay") || strings.Contains(name, "glow") { continue }
+						if strings.Contains(name, "tint") || strings.Contains(name, "wash") || strings.Contains(name, "overlay") || strings.Contains(name, "glow") {
+							continue
+						}
 						if e.Style != nil {
-							if g, ok := e.Style["gradient"]; ok && g != nil { continue }
-							if fill, _ := e.Style["fill"].(string); strings.Contains(strings.ToLower(fill), "rgba") { continue }
+							if g, ok := e.Style["gradient"]; ok && g != nil {
+								continue
+							}
+							if fill, _ := e.Style["fill"].(string); strings.Contains(strings.ToLower(fill), "rgba") {
+								continue
+							}
 						}
 					}
 				}
 				repl := func(m map[string]any) map[string]any {
-					if m == nil { return nil }
+					if m == nil {
+						return nil
+					}
 					out := cloneMap(m)
 					for k, v := range out {
 						if sv, ok := v.(string); ok {
@@ -519,65 +577,127 @@ func Migrate(p Profile) Profile {
 					}
 					return out
 				}
-				e.Style = repl(e.Style); e.Props = repl(e.Props)
+				e.Style = repl(e.Style)
+				e.Props = repl(e.Props)
 				if e.Type == TypeScore {
-					if e.Props == nil { e.Props = map[string]any{} }
-					if e.Props["style"] == "numeral" || e.Props["style"] == "both" || e.Props["style"] == nil { e.Props["style"] = "pips" }
-					if _, ok := e.Props["matchPoint"]; !ok { e.Props["matchPoint"] = true }
+					if e.Props == nil {
+						e.Props = map[string]any{}
+					}
+					if e.Props["style"] == "numeral" || e.Props["style"] == "both" || e.Props["style"] == nil {
+						e.Props["style"] = "pips"
+					}
+					if _, ok := e.Props["matchPoint"]; !ok {
+						e.Props["matchPoint"] = true
+					}
 				}
 				if e.Type == TypeTeamBlock {
-					if e.Props == nil { e.Props = map[string]any{} }
-					if _, ok := e.Props["showCode"]; !ok { e.Props["showCode"] = false }
-					if e.Style == nil { e.Style = map[string]any{} }
-					if _, ok := e.Style["autoFit"]; !ok { e.Style["autoFit"] = true }
-					if _, ok := e.Style["minSize"]; !ok { e.Style["minSize"] = 20.0 }
+					if e.Props == nil {
+						e.Props = map[string]any{}
+					}
+					if _, ok := e.Props["showCode"]; !ok {
+						e.Props["showCode"] = false
+					}
+					if e.Style == nil {
+						e.Style = map[string]any{}
+					}
+					if _, ok := e.Style["autoFit"]; !ok {
+						e.Style["autoFit"] = true
+					}
+					if _, ok := e.Style["minSize"]; !ok {
+						e.Style["minSize"] = 20.0
+					}
 				}
 				kept = append(kept, e)
 			}
 			p.Elements = kept
 			hasHeadsBlue, hasHeadsRed, hasCasters := false, false, false
 			for _, e := range p.Elements {
-				if e.Type == TypePlayerHeads && strings.Contains(strings.ToLower(e.ID+e.Bind+fmt.Sprint(e.Props["side"])), "red") { hasHeadsRed = true }
-				if e.Type == TypePlayerHeads && strings.Contains(strings.ToLower(e.ID+e.Bind+fmt.Sprint(e.Props["side"])), "blue") { hasHeadsBlue = true }
-				if e.Type == TypeCasters { hasCasters = true }
+				if e.Type == TypePlayerHeads && strings.Contains(strings.ToLower(e.ID+e.Bind+fmt.Sprint(e.Props["side"])), "red") {
+					hasHeadsRed = true
+				}
+				if e.Type == TypePlayerHeads && strings.Contains(strings.ToLower(e.ID+e.Bind+fmt.Sprint(e.Props["side"])), "blue") {
+					hasHeadsBlue = true
+				}
+				if e.Type == TypeCasters {
+					hasCasters = true
+				}
 			}
 			def := DefaultProfile()
 			for _, e := range def.Elements {
-				if e.Type == TypePlayerHeads && !hasHeadsBlue && e.ID == "playerHeadsBlue" { p.Elements = append(p.Elements, e) }
-				if e.Type == TypePlayerHeads && !hasHeadsRed && e.ID == "playerHeadsRed" { p.Elements = append(p.Elements, e) }
-				if e.Type == TypeCasters && !hasCasters { p.Elements = append(p.Elements, e) }
+				if e.Type == TypePlayerHeads && !hasHeadsBlue && e.ID == "playerHeadsBlue" {
+					p.Elements = append(p.Elements, e)
+				}
+				if e.Type == TypePlayerHeads && !hasHeadsRed && e.ID == "playerHeadsRed" {
+					p.Elements = append(p.Elements, e)
+				}
+				if e.Type == TypeCasters && !hasCasters {
+					p.Elements = append(p.Elements, e)
+				}
 			}
-			if len(p.Protected) == 0 { p.Protected = DefaultProtectedZones() }
+			if len(p.Protected) == 0 {
+				p.Protected = DefaultProtectedZones()
+			}
 			p.Frame = DefaultFrameSettings()
 			if w, ok := p.Window(); ok {
 				p.Frame.TopHeight = w.Y
 				p.Frame.BottomHeight = CanvasHeight - (w.Y + w.H)
 				p.Frame.LinkBottom = true
 			}
-			if p.MigratedFrom == 0 { p.MigratedFrom = from; if p.MigratedFrom == 0 { p.MigratedFrom = 1 } }
+			if p.MigratedFrom == 0 {
+				p.MigratedFrom = from
+				if p.MigratedFrom == 0 {
+					p.MigratedFrom = 1
+				}
+			}
 			p.MigrationAt = time.Now().UnixMilli()
-			if p.MigrationNote == "" { p.MigrationNote = "Migrated profile schema to v2 (trim token, pip scores, player heads/casters defaults, protected zones)." }
+			if p.MigrationNote == "" {
+				p.MigrationNote = "Migrated profile schema to v2 (trim token, pip scores, player heads/casters defaults, protected zones)."
+			}
 			p.SchemaVersion = SchemaVersion
 		}
 	}
 	for i := range p.Elements {
 		e := &p.Elements[i]
-		if e.Opacity == 0 { e.Opacity = 1 }
-		if e.Anchor == "" { e.Anchor = "top-left" }
-		if e.Style == nil { e.Style = map[string]any{} }
-		if e.Props == nil { e.Props = map[string]any{} }
+		if e.Opacity == 0 {
+			e.Opacity = 1
+		}
+		if e.Anchor == "" {
+			e.Anchor = "top-left"
+		}
+		if e.Style == nil {
+			e.Style = map[string]any{}
+		}
+		if e.Props == nil {
+			e.Props = map[string]any{}
+		}
 	}
-	if len(p.Guides) == 0 { p.Guides = DefaultGuides() }
-	if len(p.Protected) == 0 { p.Protected = DefaultProtectedZones() }
-	if len(p.Branding) == 0 { p.Branding = DefaultBranding() }
+	if len(p.Guides) == 0 {
+		p.Guides = DefaultGuides()
+	}
+	if len(p.Protected) == 0 {
+		p.Protected = DefaultProtectedZones()
+	}
+	if len(p.Branding) == 0 {
+		p.Branding = DefaultBranding()
+	}
 	for i := range p.Branding {
 		b := &p.Branding[i]
-		if b.Fit == "" { b.Fit = "contain" }
-		if b.PlateTone == "" { b.PlateTone = "dark" }
+		if b.Fit == "" {
+			b.Fit = "contain"
+		}
+		if b.PlateTone == "" {
+			b.PlateTone = "dark"
+		}
 	}
-	if p.Sponsors.Mode == "" { p.Sponsors.Mode = "crossfade" }
-	if p.Sponsors.IntervalSec <= 0 { p.Sponsors.IntervalSec = 8 }
-	if p.Frame.TopHeight <= 0 || p.Frame.BottomHeight < 0 { p.Frame = DefaultFrameSettings() }
+	if p.Sponsors.Mode == "" {
+		p.Sponsors.Mode = "crossfade"
+	}
+	if p.Sponsors.IntervalSec <= 0 {
+		p.Sponsors.IntervalSec = 8
+	}
+	if p.Frame.TopHeight <= 0 || p.Frame.BottomHeight < 0 {
+		p.Frame = DefaultFrameSettings()
+	}
 	p.SchemaVersion = SchemaVersion
 	return p
 }
@@ -714,26 +834,51 @@ func slugify(s string) string {
 func fin(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh float64) bool {
-	if aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0 { return false }
+	if aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0 {
+		return false
+	}
 	return ax < bx+bw && ax+aw > bx && ay < by+bh && ay+ah > by
 }
 
-func rectInside(innerX,innerY,innerW,innerH, outerX,outerY,outerW,outerH float64) bool {
+func rectInside(innerX, innerY, innerW, innerH, outerX, outerY, outerW, outerH float64) bool {
 	return innerX >= outerX && innerY >= outerY && innerX+innerW <= outerX+outerW && innerY+innerH <= outerY+outerH
 }
 
-func clamp01(v float64) float64 { if v < 0 { return 0 }; if v > 1 { return 1 }; return v }
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
 
 func luminance(hex string) (float64, bool) {
-	r,g,b,ok := parseHexColor(hex); if !ok { return 0,false }
-	lin := func(c float64) float64 { c=c/255.0; if c<=0.03928 { return c/12.92 }; return math.Pow((c+0.055)/1.055,2.4) }
-	R,G,B := lin(r),lin(g),lin(b)
+	r, g, b, ok := parseHexColor(hex)
+	if !ok {
+		return 0, false
+	}
+	lin := func(c float64) float64 {
+		c = c / 255.0
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	R, G, B := lin(r), lin(g), lin(b)
 	return 0.2126*R + 0.7152*G + 0.0722*B, true
 }
-func ContrastRatio(fg,bg string) (float64,bool) {
-	l1,ok1:=luminance(fg); l2,ok2:=luminance(bg); if !ok1||!ok2 { return 0,false }
-	if l1<l2 { l1,l2=l2,l1 }
-	return (l1+0.05)/(l2+0.05), true
+func ContrastRatio(fg, bg string) (float64, bool) {
+	l1, ok1 := luminance(fg)
+	l2, ok2 := luminance(bg)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05), true
 }
 
 // TrimContrastWarning reports whether the trim token has less than 3:1
@@ -775,7 +920,11 @@ func clampNum(v, lo, hi float64) float64 {
 }
 
 func (p Profile) Window() (Element, bool) {
-	for i := range p.Elements { if p.Elements[i].Type==TypeWindow { return p.Elements[i], true } }
+	for i := range p.Elements {
+		if p.Elements[i].Type == TypeWindow {
+			return p.Elements[i], true
+		}
+	}
 	return Element{}, false
 }
 
@@ -796,7 +945,9 @@ type HUDCoverError struct {
 }
 
 func (e *HUDCoverError) Error() string {
-	if len(e.Violations) == 0 { return "frame covers protected HUD zone" }
+	if len(e.Violations) == 0 {
+		return "frame covers protected HUD zone"
+	}
 	v := e.Violations[0]
 	return fmt.Sprintf("frame covers protected HUD zone: %s overlaps %s", v.Element, v.Zone)
 }
@@ -804,19 +955,29 @@ func (e *HUDCoverError) Error() string {
 // ValidateHUDCover enforces no-cover rules for protected zones and game window.
 // Only minimapFrame border over the minimap protected zone is allowed by the
 // element type itself (caller may exempt by explicit override in props.allowCover).
-func elementPaintBounds(e Element) (float64,float64,float64,float64) {
+func elementPaintBounds(e Element) (float64, float64, float64, float64) {
 	if shape, _ := e.Props["shape"].(string); shape == "polygon" {
 		pts := parsePointsAny(e.Props["points"])
 		if len(pts) > 0 {
-			minX,minY,maxX,maxY := pts[0][0],pts[0][1],pts[0][0],pts[0][1]
-			for _,pt := range pts {
-				if pt[0]<minX { minX=pt[0] }; if pt[1]<minY { minY=pt[1] }
-				if pt[0]>maxX { maxX=pt[0] }; if pt[1]>maxY { maxY=pt[1] }
+			minX, minY, maxX, maxY := pts[0][0], pts[0][1], pts[0][0], pts[0][1]
+			for _, pt := range pts {
+				if pt[0] < minX {
+					minX = pt[0]
+				}
+				if pt[1] < minY {
+					minY = pt[1]
+				}
+				if pt[0] > maxX {
+					maxX = pt[0]
+				}
+				if pt[1] > maxY {
+					maxY = pt[1]
+				}
 			}
-			return minX,minY,maxX-minX,maxY-minY
+			return minX, minY, maxX - minX, maxY - minY
 		}
 	}
-	return e.X,e.Y,e.W,e.H
+	return e.X, e.Y, e.W, e.H
 }
 
 func ValidateHUDCover(p Profile) []HUDCoverViolation {
@@ -825,39 +986,54 @@ func ValidateHUDCover(p Profile) []HUDCoverViolation {
 	winBottom := winY + winH
 	var out []HUDCoverViolation
 	isAllowed := func(e Element, z ProtectedZone) bool {
-		if v,ok := e.Props["allowCover"].(bool); ok && v { return true }
+		if v, ok := e.Props["allowCover"].(bool); ok && v {
+			return true
+		}
 		// minimap frame border may overlap minimap zone edges; renderer keeps it
 		// as border only. Model allows minimapFrame over minimap zone only.
-		if e.Type == TypeMinimapFrame && z.ID == "minimap" { return true }
+		if e.Type == TypeMinimapFrame && z.ID == "minimap" {
+			return true
+		}
 		return false
 	}
 	for _, e := range p.Elements {
-		if !e.Visible { continue }
-		if e.Type == TypeWindow { continue }
-		ex,ey,ew,eh := elementPaintBounds(e)
+		if !e.Visible {
+			continue
+		}
+		if e.Type == TypeWindow {
+			continue
+		}
+		ex, ey, ew, eh := elementPaintBounds(e)
 		// Elements over the game picture are forbidden except allow-listed classes.
 		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame {
-			if rectsOverlap(ex,ey,ew,eh, win.X,winY,win.W,winH) {
-				if v,ok := e.Props["allowOverWindow"].(bool); ok && v {
-					// explicit override
-				} else {
-					out = append(out, HUDCoverViolation{ElementID:e.ID, Element:e.Name, ZoneID:"game_window", Zone:"Game window", X:ex,Y:ey,W:ew,H:eh})
-					continue
+			if rectsOverlap(ex, ey, ew, eh, win.X, winY, win.W, winH) {
+				allowed := false
+				if v, ok := e.Props["allowOverWindow"].(bool); ok && v {
+					allowed = true
+				}
+				if v, ok := e.Props["allowCover"].(bool); ok && v {
+					allowed = true
+				}
+				if !allowed {
+					out = append(out, HUDCoverViolation{ElementID: e.ID, Element: e.Name, ZoneID: "game_window", Zone: "Game window", X: ex, Y: ey, W: ew, H: eh})
 				}
 			}
 		}
 		for _, z := range p.Protected {
-			if !z.On { continue }
-			if rectsOverlap(ex,ey,ew,eh, z.X,z.Y,z.W,z.H) {
-				if isAllowed(e,z) { continue }
-				out = append(out, HUDCoverViolation{ElementID:e.ID, Element:e.Name, ZoneID:z.ID, Zone:z.Name, X:ex,Y:ey,W:ew,H:eh})
+			if !z.On {
+				continue
+			}
+			if rectsOverlap(ex, ey, ew, eh, z.X, z.Y, z.W, z.H) {
+				if isAllowed(e, z) {
+					continue
+				}
+				out = append(out, HUDCoverViolation{ElementID: e.ID, Element: e.Name, ZoneID: z.ID, Zone: z.Name, X: ex, Y: ey, W: ew, H: eh})
 			}
 		}
 		_ = winBottom
 	}
 	return out
 }
-
 
 func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
@@ -1070,7 +1246,9 @@ func Validate(p Profile) error {
 			if v, ok := e.Props["order"].(string); ok && v != "" && v != "pick" && v != "player" && v != "custom" {
 				return invalid("%s: order %q", where, v)
 			}
-			if v, ok := e.Props["rows"].(float64); ok && (v < 1 || v > 10) { return invalid("%s: rows must be 1..10", where) }
+			if v, ok := e.Props["rows"].(float64); ok && (v < 1 || v > 10) {
+				return invalid("%s: rows must be 1..10", where)
+			}
 		case TypeLowerThird:
 			// no-op: text/placement validated by common fields
 		}
@@ -1079,19 +1257,42 @@ func Validate(p Profile) error {
 		return invalid("exactly one window element is required (found %d)", windows)
 	}
 	// frame geometry
-	if !fin(p.Frame.TopHeight) || !fin(p.Frame.BottomHeight) { return invalid("frame heights must be finite") }
-	if p.Frame.TopHeight < 0 || p.Frame.TopHeight > CanvasHeight { return invalid("frame.topHeight must be 0..1080") }
-	if p.Frame.BottomHeight < 0 || p.Frame.BottomHeight > CanvasHeight { return invalid("frame.bottomHeight must be 0..1080") }
+	if !fin(p.Frame.TopHeight) || !fin(p.Frame.BottomHeight) {
+		return invalid("frame heights must be finite")
+	}
+	if p.Frame.TopHeight < 0 || p.Frame.TopHeight > CanvasHeight {
+		return invalid("frame.topHeight must be 0..1080")
+	}
+	if p.Frame.BottomHeight < 0 || p.Frame.BottomHeight > CanvasHeight {
+		return invalid("frame.bottomHeight must be 0..1080")
+	}
 	var winEl Element
-	for _, e := range p.Elements { if e.Type == TypeWindow { winEl = e; break } }
-	if winEl.W <= 0 || winEl.H <= 0 { return invalid("window needs a positive size") }
-	if winEl.X != 0 || winEl.W != CanvasWidth { return invalid("window must span full canvas width at x=0") }
-	if math.Abs(winEl.Y-p.Frame.TopHeight) > 0.5 { return invalid("window.y must equal frame.topHeight") }
-	bottomH := CanvasHeight - (winEl.Y + winEl.H)
-	if math.Abs(bottomH-p.Frame.BottomHeight) > 0.5 { return invalid("frame.bottomHeight must match canvas minus window bottom") }
 	for _, e := range p.Elements {
-		if e.Type == TypeWindow { continue }
-		if e.Y < 0 || e.Y+e.H > CanvasHeight { continue }
+		if e.Type == TypeWindow {
+			winEl = e
+			break
+		}
+	}
+	if winEl.W <= 0 || winEl.H <= 0 {
+		return invalid("window needs a positive size")
+	}
+	if winEl.X != 0 || winEl.W != CanvasWidth {
+		return invalid("window must span full canvas width at x=0")
+	}
+	if math.Abs(winEl.Y-p.Frame.TopHeight) > 0.5 {
+		return invalid("window.y must equal frame.topHeight")
+	}
+	bottomH := CanvasHeight - (winEl.Y + winEl.H)
+	if math.Abs(bottomH-p.Frame.BottomHeight) > 0.5 {
+		return invalid("frame.bottomHeight must match canvas minus window bottom")
+	}
+	for _, e := range p.Elements {
+		if e.Type == TypeWindow {
+			continue
+		}
+		if e.Y < 0 || e.Y+e.H > CanvasHeight {
+			continue
+		}
 		// top frame elements must not cover the game window
 		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame {
 			// polygon shapes may be full-canvas sized but only paint inside frame; check their points.
@@ -1099,24 +1300,47 @@ func Validate(p Profile) error {
 				pts := parsePointsAny(e.Props["points"])
 				if len(pts) > 0 {
 					minY, maxY := pts[0][1], pts[0][1]
-					for _, pt := range pts { if pt[1] < minY { minY = pt[1] }; if pt[1] > maxY { maxY = pt[1] } }
-					if minY < p.Frame.TopHeight-0.5 && maxY > p.Frame.TopHeight+0.5 { return invalid("element %s overlaps game window from top frame", e.ID) }
-					if minY < winEl.Y+winEl.H-0.5 && maxY > winEl.Y+winEl.H+0.5 { return invalid("element %s overlaps game window from bottom frame", e.ID) }
+					for _, pt := range pts {
+						if pt[1] < minY {
+							minY = pt[1]
+						}
+						if pt[1] > maxY {
+							maxY = pt[1]
+						}
+					}
+					if minY < p.Frame.TopHeight-0.5 && maxY > p.Frame.TopHeight+0.5 {
+						return invalid("element %s overlaps game window from top frame", e.ID)
+					}
+					if minY < winEl.Y+winEl.H-0.5 && maxY > winEl.Y+winEl.H+0.5 {
+						return invalid("element %s overlaps game window from bottom frame", e.ID)
+					}
 					continue
 				}
 			}
-			if e.Y < p.Frame.TopHeight && e.Y+e.H > p.Frame.TopHeight+0.5 { return invalid("element %s overlaps game window from top frame", e.ID) }
-			if e.Y < winEl.Y+winEl.H && e.Y+e.H > winEl.Y+winEl.H+0.5 && e.Y >= winEl.Y { return invalid("element %s overlaps below game window", e.ID) }
+			if e.Y < p.Frame.TopHeight && e.Y+e.H > p.Frame.TopHeight+0.5 {
+				return invalid("element %s overlaps game window from top frame", e.ID)
+			}
+			if e.Y < winEl.Y+winEl.H && e.Y+e.H > winEl.Y+winEl.H+0.5 && e.Y >= winEl.Y {
+				return invalid("element %s overlaps below game window", e.ID)
+			}
 		}
 	}
 	// protected zones
 	zoneIDs := map[string]bool{}
 	for i, z := range p.Protected {
 		where := fmt.Sprintf("protectedZones[%d]", i)
-		if strings.TrimSpace(z.ID) == "" || zoneIDs[z.ID] { return invalid("%s: id is required and must be unique", where) }
+		if strings.TrimSpace(z.ID) == "" || zoneIDs[z.ID] {
+			return invalid("%s: id is required and must be unique", where)
+		}
 		zoneIDs[z.ID] = true
-		for name,v := range map[string]float64{"x":z.X,"y":z.Y,"w":z.W,"h":z.H} { if !fin(v) { return invalid("%s: %s must be finite", where, name) } }
-		if z.W < 0 || z.H < 0 || z.X < 0 || z.Y < 0 || z.X+z.W > CanvasWidth+1 || z.Y+z.H > CanvasHeight+1 { return invalid("%s: zone out of canvas bounds", where) }
+		for name, v := range map[string]float64{"x": z.X, "y": z.Y, "w": z.W, "h": z.H} {
+			if !fin(v) {
+				return invalid("%s: %s must be finite", where, name)
+			}
+		}
+		if z.W < 0 || z.H < 0 || z.X < 0 || z.Y < 0 || z.X+z.W > CanvasWidth+1 || z.Y+z.H > CanvasHeight+1 {
+			return invalid("%s: zone out of canvas bounds", where)
+		}
 	}
 
 	guideIDs := map[string]bool{}
@@ -1160,7 +1384,6 @@ func Validate(p Profile) error {
 	return nil
 }
 
-
 func parsePointsAny(v any) [][2]float64 {
 	pts := [][2]float64{}
 	switch vv := v.(type) {
@@ -1168,17 +1391,35 @@ func parsePointsAny(v any) [][2]float64 {
 		parts := strings.Fields(vv)
 		for _, part := range parts {
 			xy := strings.Split(part, ",")
-			if len(xy) != 2 { continue }
-			x, err1 := strconv.ParseFloat(xy[0], 64); y, err2 := strconv.ParseFloat(xy[1], 64)
-			if err1==nil && err2==nil { pts = append(pts, [2]float64{x,y}) }
+			if len(xy) != 2 {
+				continue
+			}
+			x, err1 := strconv.ParseFloat(xy[0], 64)
+			y, err2 := strconv.ParseFloat(xy[1], 64)
+			if err1 == nil && err2 == nil {
+				pts = append(pts, [2]float64{x, y})
+			}
 		}
 	case []any:
 		for _, it := range vv {
 			switch p := it.(type) {
 			case []any:
-				if len(p)==2 { x,ok1 := numProp(map[string]any{"v":p[0]},"v"); y,ok2 := numProp(map[string]any{"v":p[1]},"v"); if ok1&&ok2 { pts=append(pts,[2]float64{x,y}) } }
+				if len(p) == 2 {
+					x, ok1 := numProp(map[string]any{"v": p[0]}, "v")
+					y, ok2 := numProp(map[string]any{"v": p[1]}, "v")
+					if ok1 && ok2 {
+						pts = append(pts, [2]float64{x, y})
+					}
+				}
 			case string:
-				xy := strings.Split(p, ","); if len(xy)==2 { x,err1:=strconv.ParseFloat(xy[0],64); y,err2:=strconv.ParseFloat(xy[1],64); if err1==nil&&err2==nil { pts=append(pts,[2]float64{x,y}) } }
+				xy := strings.Split(p, ",")
+				if len(xy) == 2 {
+					x, err1 := strconv.ParseFloat(xy[0], 64)
+					y, err2 := strconv.ParseFloat(xy[1], 64)
+					if err1 == nil && err2 == nil {
+						pts = append(pts, [2]float64{x, y})
+					}
+				}
 			}
 		}
 	}

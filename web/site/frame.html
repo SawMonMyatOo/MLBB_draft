@@ -261,7 +261,7 @@
       // Empty tokens drop together with their separators ("{tournament} · {season}" -> "UCSM").
       function resolve(tpl, tok) {
         var raw = String(tpl === undefined || tpl === null ? '' : tpl);
-        var parts = raw.split(/(\s*(?:·|•|\/|\||,|–|—|-)\s*)/g), out = '', pending = '', i;
+        var parts = raw.split(/(\s*(?:·|•|\/|\||,|–|—|-|\bvs\.?\b)\s*)/g), out = '', pending = '', i;
         for (i = 0; i < parts.length; i++) {
           if (i % 2 === 1) { pending = parts[i]; continue; }
           var val = parts[i].replace(/\{([A-Za-z0-9_.]+)\}/g, function (m, key) { return resolveToken(key, tok); });
@@ -657,6 +657,7 @@
           var shape = pr.shape || 'diamond', size = Math.max(10, num(st.pipSize, 26));
           var shapeCls = shape === 'hexagon' ? 'hex' : (shape === 'rect' || shape === 'square' ? 'rect' : shape);
           var mp = !!pr.matchPoint && wins > 0 && score === wins - 1;
+          if (score < lastScores[side]) winAnim[side] = -1;
           var freshWin = painted && score > lastScores[side] && winAnim[side] !== score;
           if (freshWin) winAnim[side] = score;
           lastScores[side] = score;
@@ -866,7 +867,11 @@
             var v = pr.customOrder[i], idx = -1;
             if (typeof v === 'number') idx = v;
             else if (typeof v === 'string') {
-              for (var k = 0; k < players.length; k++) if (players[k] && String(players[k].name || '') === v) { idx = k; break; }
+              var sv = v.trim();
+              if (/^\d+$/.test(sv)) idx = Number(sv) - 1;
+              else {
+                for (var k = 0; k < players.length; k++) if (players[k] && String(players[k].name || '') === sv) { idx = k; break; }
+              }
             }
             out.push(idx >= 0 && idx < players.length ? players[idx] : (players[i] || null));
           }
@@ -939,6 +944,8 @@
 
       function rLowerThird(e, prof, tok) {
         var w = wrap(e), st=e.style||{}, pr=e.props||{};
+        var raw = resolve(String(st.text || ''), tok).trim();
+        if (!raw) return null;
         var box = el('div');
         box.style.width='100%'; box.style.height='100%'; box.style.display='flex'; box.style.alignItems='center'; box.style.padding='0 20px';
         box.style.background = cssColor(prof, st.fill || 'rgba(11,17,24,0.86)', 'rgba(11,17,24,0.86)');
@@ -948,7 +955,7 @@
         box.style.fontSize = num(st.fontSize,24)+'px';
         box.style.fontWeight = String(num(st.fontWeight,700));
         box.style.overflow='hidden'; box.style.whiteSpace='nowrap';
-        box.textContent = resolve(String(st.text || ''), tok);
+        box.textContent = raw;
         w.appendChild(box);
         return w;
       }

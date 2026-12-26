@@ -146,6 +146,12 @@ func OptimizePlayerHead(src []byte, fx, fy float64) (Result, error) {
 	}
 	head := resizeExact(cropHead(base, fx, fy), 256, 256)
 	res := encodePlayerHead(head, Limits[KindPlayerHead], ActiveEncoder())
+	if res.Ext != ".webp" || len(res.Bytes) == 0 {
+		return Result{}, fmt.Errorf("%w: player head needs a WebP encoder (cwebp or Python Pillow)", ErrEncoder)
+	}
+	if len(res.Bytes) > Limits[KindPlayerHead].TargetBytes {
+		return Result{}, fmt.Errorf("%w: player head exceeds the 20 KB budget", ErrTooLarge)
+	}
 	res.SourceBytes = len(src)
 	return res, nil
 }
@@ -156,8 +162,12 @@ func cropHead(img *image.RGBA, fx, fy float64) *image.RGBA {
 	if w <= 0 || h <= 0 {
 		return img
 	}
-	if !finFloat(fx) { fx = 0.5 }
-	if !finFloat(fy) { fy = 0.25 }
+	if !finFloat(fx) {
+		fx = 0.5
+	}
+	if !finFloat(fy) {
+		fy = 0.25
+	}
 	fx = clampFloat(fx, 0, 1)
 	fy = clampFloat(fy, 0, 1)
 	side := minInt(w, h)
@@ -183,8 +193,12 @@ func resizeExact(img *image.RGBA, w, h int) *image.RGBA {
 
 func finFloat(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func clampFloat(v, lo, hi float64) float64 {
-	if v < lo { return lo }
-	if v > hi { return hi }
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
 	return v
 }
 
@@ -221,7 +235,7 @@ func encodePlayerHead(img *image.RGBA, lim Limit, enc *encoder) Result {
 	}
 	alpha := lim.KeepAlpha || !isOpaque(img)
 	var best Result
-	for q := 82; q >= 30; q -= 6 {
+	for q := 82; q >= 6; q -= 6 {
 		out, err := target.encode(img, alpha, q)
 		if err != nil {
 			return Result{}
@@ -490,11 +504,11 @@ type encoded struct {
 // lossless is optional and non-nil only when the encoder can emit lossless
 // WebP (cwebp); the pure-Go fallback uses PNG for lossless candidates.
 type encoder struct {
-	name      string
-	encode    func(img *image.RGBA, alpha bool, quality int) (encoded, error)
-	lossless  func(img *image.RGBA) (encoded, error)
-	webp      func(img *image.RGBA, alpha bool, quality int) (encoded, error)
-	webpName  string
+	name     string
+	encode   func(img *image.RGBA, alpha bool, quality int) (encoded, error)
+	lossless func(img *image.RGBA) (encoded, error)
+	webp     func(img *image.RGBA, alpha bool, quality int) (encoded, error)
+	webpName string
 }
 
 var (

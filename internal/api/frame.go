@@ -154,6 +154,9 @@ func (s *Service) saveFrameLocked() error {
 // backupV1ProfileLocked writes DATA_DIR/<id>.v1.json once, before a v1
 // profile is upgraded, so "Undo migration" can restore the original design.
 func (s *Service) backupV1ProfileLocked(p frame.Profile) string {
+	if p.SchemaVersion >= frame.SchemaVersion {
+		return ""
+	}
 	id := safeFilename(p.ID)
 	if id == "" || id == "profile" {
 		return ""
@@ -307,10 +310,10 @@ func (s *Service) FrameCalibrationData() map[string]any {
 	defer s.frameMu.Unlock()
 	p := s.frame.Profiles[s.frame.findProfile(s.frame.ActiveID)]
 	return map[string]any{
-		"presets":         frame.CapturePresets(),
-		"frame":           p.Frame,
-		"protectedZones":  p.Protected,
-		"trimPresets":     frame.DefaultTrimPresets(),
+		"presets":          frame.CapturePresets(),
+		"frame":            p.Frame,
+		"protectedZones":   p.Protected,
+		"trimPresets":      frame.DefaultTrimPresets(),
 		"trimContrastWarn": frame.TrimContrastWarning(p.Theme),
 	}
 }
@@ -522,6 +525,11 @@ func (s *Service) FrameUpdateProfile(id string, p frame.Profile) (frame.Profile,
 		return frame.Profile{}, fmt.Errorf("%w: %s", ErrProfileNotFound, id)
 	}
 	p.ID = id
+	if p.SchemaVersion < frame.SchemaVersion {
+		s.backupV1ProfileLocked(p)
+	} else if s.frame.Profiles[i].SchemaVersion < frame.SchemaVersion {
+		s.backupV1ProfileLocked(s.frame.Profiles[i])
+	}
 	p = frame.Migrate(p)
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
@@ -629,6 +637,9 @@ func (s *Service) FrameImport(raw []byte) (frame.Profile, error) {
 	if p.ID == "" || s.frame.findProfile(p.ID) >= 0 {
 		p.ID = newProfileID(s.frame)
 	}
+	if p.SchemaVersion < frame.SchemaVersion {
+		s.backupV1ProfileLocked(p)
+	}
 	p.SchemaVersion = frame.SchemaVersion
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
@@ -637,6 +648,21 @@ func (s *Service) FrameImport(raw []byte) (frame.Profile, error) {
 	s.frame.Profiles = append(s.frame.Profiles, p.Clone())
 	s.frameChangedLocked(false)
 	return p.Clone(), nil
+}
+
+// FrameDiscardWorking removes an unpublished working copy without touching
+// the live profile.
+func (s *Service) FrameDiscardWorking(id string) error {
+	s.frameMu.Lock()
+	defer s.frameMu.Unlock()
+	if id == "" {
+		id = s.frame.ActiveID
+	}
+	if _, ok := s.frame.Working[id]; !ok {
+		return fmt.Errorf("%w for %s", ErrNoWorkingCopy, id)
+	}
+	delete(s.frame.Working, id)
+	return s.saveFrameLocked()
 }
 
 // FramePutWorking stores the editor's working copy for a profile. It never

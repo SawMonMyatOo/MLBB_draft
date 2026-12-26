@@ -100,8 +100,15 @@ func TestOptimizeFitsEveryKindLimit(t *testing.T) {
 					t.Errorf("%s is %dx%d; limit is %dx%d", kind, res.Width, res.Height, lim.MaxW, lim.MaxH)
 				}
 			}
-			// Aspect ratio preserved (within a pixel of rounding).
+			// Player heads are a square 256x256 head crop; every other kind
+			// preserves the source aspect ratio (within a pixel of rounding).
 			want := float64(1600) / float64(2000)
+			if kind == KindPlayerHead {
+				want = 1
+				if res.Width != 256 || res.Height != 256 {
+					t.Errorf("player-head is %dx%d, want 256x256", res.Width, res.Height)
+				}
+			}
 			got := float64(res.Width) / float64(res.Height)
 			if got < want-0.01 || got > want+0.01 {
 				t.Errorf("%s aspect %f != %f", kind, got, want)

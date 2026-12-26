@@ -373,6 +373,7 @@
           var err = new Error((data && (data.error || data.code)) || ('Request failed (' + res.status + ')'));
           err.status = res.status;
           err.code = data && data.code;
+          err.details = data && data.details;
           throw err;
         }
         return data || {};
@@ -2292,6 +2293,25 @@
       row.fb.hidden = false;
     }
     row.removeBtn.disabled = !url;
+    // 256x256 WebP head cutout preview (silhouette when missing).
+    var headUrl = (p && p.headImg) || '';
+    var headOk = !!headUrl && DraftKit.isSafeUrl(headUrl) && row.badHead !== headUrl;
+    if (headOk) {
+      if (row.headImg.getAttribute('src') !== headUrl) row.headImg.src = headUrl;
+      row.headImg.hidden = false;
+      row.headFb.hidden = true;
+      row.headImg.onerror = function () {
+        row.badHead = headUrl;
+        row.headImg.hidden = true;
+        row.headFb.hidden = false;
+      };
+    } else {
+      row.headImg.hidden = true;
+      row.headImg.removeAttribute('src');
+      row.headFb.hidden = false;
+    }
+    row.headRemoveBtn.disabled = !headUrl;
+    row.headCropBtn.disabled = !url;
   }
 
   function syncPlayerRow(row, st, force) {
@@ -2365,8 +2385,51 @@
     }).catch(fail);
   }
 
+  function uploadPlayerHead(row) {
+    var f = row.headInput.files && row.headInput.files[0];
+    row.headInput.value = '';
+    if (!f || row.photoBusy) return;
+    row.photoBusy = true;
+    row.badHead = '';
+    var fd = new FormData();
+    fd.append('file', f);
+    api('POST', '/api/teams/' + row.side + '/players/' + row.i + '/head', fd).then(function () {
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' head updated', 'ok');
+    }).catch(function (err) {
+      if (err && err.auth) return;
+      fail(err);
+    }).then(function () {
+      row.photoBusy = false;
+    });
+  }
+
+  function cropPlayerHead(row) {
+    if (row.photoBusy) return;
+    row.photoBusy = true;
+    row.badHead = '';
+    api('PATCH', '/api/teams/' + row.side + '/players/' + row.i + '/head', {}).then(function () {
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' head re-cropped', 'ok');
+    }).catch(function (err) {
+      if (err && err.auth) return;
+      fail(err);
+    }).then(function () {
+      row.photoBusy = false;
+    });
+  }
+
+  function removePlayerHead(row) {
+    if (!store.state) return;
+    var team = store.state[row.side] || {};
+    var p = team.players && team.players[row.i];
+    if (!p || !p.headImg) return;
+    api('DELETE', '/api/teams/' + row.side + '/players/' + row.i + '/head').then(function () {
+      row.badHead = '';
+      toast(sideTitle(row.side) + ' player ' + (row.i + 1) + ' head removed', 'ok');
+    }).catch(fail);
+  }
+
   function makePlayerRow(side, i) {
-    var row = { side: side, i: i, dirty: false, badImg: '', spellSig: null, photoBusy: false };
+    var row = { side: side, i: i, dirty: false, badImg: '', badHead: '', spellSig: null, photoBusy: false };
     row.root = el('div', 'player-row');
 
     var photoCol = el('div', 'player-photo-col');
@@ -2396,11 +2459,41 @@
     photoBtns.appendChild(row.uploadBtn);
     photoBtns.appendChild(row.removeBtn);
     photoCol.appendChild(photoBtns);
+
+    // Broadcast head cutout: 256x256 WebP <= 20 KB or silhouette fallback.
+    var headBox = el('div', 'player-head');
+    row.headImg = el('img', 'head-img');
+    row.headImg.alt = '';
+    row.headImg.hidden = true;
+    row.headFb = el('div', 'head-fb', 'HEAD');
+    headBox.appendChild(row.headImg);
+    headBox.appendChild(row.headFb);
+    photoCol.appendChild(headBox);
+    var headBtns = el('div', 'photo-btns head-btns');
+    row.headUploadBtn = el('button', 'btn btn-ghost btn-sm', 'Head');
+    row.headUploadBtn.type = 'button';
+    row.headUploadBtn.title = 'Upload a 256x256 head cutout (WebP, <= 20 KB)';
+    row.headCropBtn = el('button', 'btn btn-ghost btn-sm', 'Crop');
+    row.headCropBtn.type = 'button';
+    row.headCropBtn.title = 'Crop the head from the current player photo';
+    row.headRemoveBtn = el('button', 'btn btn-ghost btn-sm', 'Clear');
+    row.headRemoveBtn.type = 'button';
+    row.headRemoveBtn.title = 'Remove head cutout (use silhouette)';
+    headBtns.appendChild(row.headUploadBtn);
+    headBtns.appendChild(row.headCropBtn);
+    headBtns.appendChild(row.headRemoveBtn);
+    photoCol.appendChild(headBtns);
+
     row.fileInput = el('input');
     row.fileInput.type = 'file';
     row.fileInput.accept = 'image/*';
     row.fileInput.hidden = true;
     photoCol.appendChild(row.fileInput);
+    row.headInput = el('input');
+    row.headInput.type = 'file';
+    row.headInput.accept = 'image/*';
+    row.headInput.hidden = true;
+    photoCol.appendChild(row.headInput);
     row.root.appendChild(photoCol);
 
     var fields = el('div', 'player-fields');
@@ -2467,6 +2560,18 @@
     });
     row.removeBtn.addEventListener('click', function () {
       removePlayerPhoto(row);
+    });
+    row.headUploadBtn.addEventListener('click', function () {
+      row.headInput.click();
+    });
+    row.headInput.addEventListener('change', function () {
+      uploadPlayerHead(row);
+    });
+    row.headCropBtn.addEventListener('click', function () {
+      cropPlayerHead(row);
+    });
+    row.headRemoveBtn.addEventListener('click', function () {
+      removePlayerHead(row);
     });
     row.roleSel.value = DEFAULT_ROLES[i];
     return row;
@@ -4215,6 +4320,538 @@ function openSyncModal() {
   }
 
   // ---------------------------------------------------------------------
+  // Broadcast Frame editor (v2): working copy, geometry, trim, HUD zones,
+  // player-head mapping, calibration analyzer and migration undo.
+  // ---------------------------------------------------------------------
+  var frameEd = {
+    id: '', profiles: [], working: null, hasWorking: false,
+    presets: [], trimPresets: {}, calResult: null, backups: [], loaded: false, busy: false
+  };
+
+  function frameEl(prof, id) {
+    var els = (prof && prof.elements) || [];
+    for (var i = 0; i < els.length; i++) if (els[i] && els[i].id === id) return els[i];
+    return null;
+  }
+
+  function frameHeadEl(prof, side) {
+    var els = (prof && prof.elements) || [];
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!e || e.type !== 'playerHeads') continue;
+      var tag = String(e.id || '') + ' ' + String(e.bind || '') + ' ' + String((e.props && e.props.side) || '');
+      if (side === 'red' && tag.toLowerCase().indexOf('red') >= 0) return e;
+      if (side === 'blue' && tag.toLowerCase().indexOf('red') < 0) return e;
+    }
+    return null;
+  }
+
+  function frameParseHex(hex) {
+    var s = String(hex || '').trim();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) s = '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+    if (!/^#[0-9a-fA-F]{6}$/.test(s)) return null;
+    return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+  }
+
+  function frameLum(hex) {
+    var rgb = frameParseHex(hex);
+    if (!rgb) return null;
+    function lin(c) {
+      c = c / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+    return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  }
+
+  function frameContrast(a, b) {
+    var l1 = frameLum(a), l2 = frameLum(b);
+    if (l1 === null || l2 === null) return 0;
+    if (l1 < l2) { var t = l1; l1 = l2; l2 = t; }
+    return (l1 + 0.05) / (l2 + 0.05);
+  }
+
+  function frameLighten(hex, amt) {
+    var rgb = frameParseHex(hex);
+    if (!rgb) return hex;
+    function to(c) {
+      var v = c + (255 - c) * amt;
+      return Math.max(0, Math.min(255, Math.round(v)));
+    }
+    function h2(v) { var s = v.toString(16).toUpperCase(); return s.length < 2 ? '0' + s : s; }
+    return '#' + h2(to(rgb[0])) + h2(to(rgb[1])) + h2(to(rgb[2]));
+  }
+
+  function frameRgba(hex, a) {
+    var rgb = frameParseHex(hex);
+    if (!rgb) return 'rgba(79, 216, 255, ' + a + ')';
+    return 'rgba(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ', ' + a + ')';
+  }
+
+  function frameApplyTrim(hex) {
+    var p = frameEd.working;
+    if (!p || !frameParseHex(hex)) return;
+    if (!p.theme) p.theme = {};
+    var light = frameLighten(hex, 0.45);
+    p.theme.trim = hex;
+    p.theme.gold = hex;
+    p.theme.trimLight = light;
+    p.theme.goldLight = light;
+    p.theme.trimGlow = frameRgba(hex, 0.22);
+    p.theme.goldGlow = p.theme.trimGlow;
+    paintFrameEditor();
+  }
+
+  function frameSetStatus(text, isErr) {
+    var node = $('frameStatus');
+    if (!node) return;
+    node.textContent = text;
+    node.style.color = isErr ? '#FF9A9A' : '';
+  }
+
+  function frameErrorText(err) {
+    if (!err) return 'Request failed';
+    if (err.code === 'FRAME_COVERS_HUD' && err.details && err.details.length) {
+      var tags = [];
+      for (var i = 0; i < err.details.length; i++) {
+        var d = err.details[i] || {};
+        tags.push((d.element || d.elementId || 'element') + ' → ' + (d.zone || d.zoneId || 'zone'));
+      }
+      return 'FRAME_COVERS_HUD: ' + tags.join('; ');
+    }
+    return err.message || 'Request failed';
+  }
+
+  function paintFrameEditor() {
+    var p = frameEd.working;
+    if (!p) return;
+    var f = p.frame || {};
+    setVal($('frameTopHeight'), String(Math.round(Number(f.topHeight) || 0)));
+    setVal($('frameBottomHeight'), String(Math.round(Number(f.bottomHeight) || 0)));
+    var link = $('frameLinkBottom');
+    if (link) link.checked = !!f.linkBottomHeight;
+    var winX = 0, winY = Number(f.topHeight) || 0;
+    var winH = 1080 - winY - (Number(f.bottomHeight) || 0);
+    setText($('frameWindowInfo'), 'Window: x=' + winX + ', y=' + Math.round(winY) + ', 1920 × ' + Math.max(0, Math.round(winH)));
+
+    // Trim color + contrast warning (< 3:1 against frame base).
+    var theme = p.theme || {};
+    setVal($('frameTrimColor'), String(theme.trim || '#4FD8FF'));
+    var warn = $('frameTrimWarn');
+    var ratio = frameContrast(theme.trim, theme.base || '#0B1118');
+    if (warn) {
+      if (ratio < 3) {
+        warn.hidden = false;
+        warn.textContent = 'Contrast warning: trim ' + (theme.trim || '') + ' vs base ' + (theme.base || '') +
+          ' is ' + ratio.toFixed(2) + ':1 (below 3:1).';
+      } else {
+        warn.hidden = true;
+        warn.textContent = '';
+      }
+    }
+    var at = $('frameApplyTrim');
+    if (at) at.checked = !!p.applyTrimToOverlays;
+
+    // Selected trim preset highlight.
+    var sel = $('frameTrimPreset');
+    if (sel) {
+      var keys = Object.keys(frameEd.trimPresets || {});
+      var cur = String(theme.trim || '').toUpperCase();
+      sel.value = '';
+      for (var k = 0; k < keys.length; k++) {
+        if (String(frameEd.trimPresets[keys[k]] || '').toUpperCase() === cur) { sel.value = frameEd.trimPresets[keys[k]]; break; }
+      }
+    }
+
+    paintFrameZones();
+    paintFrameHeads();
+    setText($('frameStatus'), frameEd.hasWorking
+      ? 'Working copy loaded (unpublished). Profile ' + p.id + ' · schema v' + (p.schemaVersion || 0) +
+        (p.migrationNote ? ' · ' + p.migrationNote : '')
+      : 'Live profile ' + p.id + ' · schema v' + (p.schemaVersion || 0) +
+        (p.migrationNote ? ' · ' + p.migrationNote : ''));
+    $('frameStatus').style.color = '';
+    $('btnFrameDiscard').disabled = !frameEd.hasWorking;
+  }
+
+  function paintFrameZones() {
+    var host = $('frameZones');
+    if (!host) return;
+    clear(host);
+    var p = frameEd.working;
+    var zones = (p && p.protectedZones) || [];
+    for (var i = 0; i < zones.length; i++) {
+      (function (z, idx) {
+        var row = el('div', 'frame-zone-row');
+        var onBox = el('input');
+        onBox.type = 'checkbox';
+        onBox.checked = !!z.on;
+        onBox.title = 'Protect this zone';
+        onBox.addEventListener('change', function () { z.on = onBox.checked; });
+        row.appendChild(onBox);
+        var nameInp = el('input', 'inp');
+        nameInp.type = 'text';
+        nameInp.value = z.name || z.id || '';
+        nameInp.setAttribute('aria-label', 'Zone name');
+        nameInp.addEventListener('input', function () { z.name = nameInp.value; });
+        row.appendChild(nameInp);
+        var fields = ['x', 'y', 'w', 'h'];
+        for (var k = 0; k < fields.length; k++) {
+          (function (key) {
+            var num = el('input', 'inp');
+            num.type = 'number';
+            num.value = String(Math.round(Number(z[key]) || 0));
+            num.setAttribute('aria-label', key.toUpperCase());
+            num.addEventListener('input', function () {
+              var v = parseFloat(num.value);
+              if (isFinite(v)) z[key] = v;
+            });
+            row.appendChild(num);
+          })(fields[k]);
+        }
+        host.appendChild(row);
+      })(zones[i], i);
+    }
+  }
+
+  function paintFrameHeads() {
+    var p = frameEd.working;
+    if (!p) return;
+    SIDES.forEach(function (side) {
+      var e = frameHeadEl(p, side);
+      var pr = (e && e.props) || {};
+      var sel = $(side === 'blue' ? 'frameHeadsOrderBlue' : 'frameHeadsOrderRed');
+      var inp = $(side === 'blue' ? 'frameHeadsCustomBlue' : 'frameHeadsCustomRed');
+      if (sel) sel.value = pr.order || 'pick';
+      if (inp) {
+        var co = Array.isArray(pr.customOrder) ? pr.customOrder : [];
+        inp.value = co.join(',');
+        inp.disabled = (pr.order || 'pick') !== 'custom';
+      }
+    });
+  }
+
+  function frameLoadList(selectId) {
+    return api('GET', '/api/frame/profiles').then(function (data) {
+      frameEd.profiles = data.profiles || [];
+      var sel = $('frameProfileSel');
+      if (sel) {
+        clear(sel);
+        for (var i = 0; i < frameEd.profiles.length; i++) {
+          var pr = frameEd.profiles[i];
+          sel.appendChild(makeSeqOption(pr.id, (pr.name || pr.id) + (pr.active ? ' (live)' : '')));
+        }
+        if (selectId) sel.value = selectId;
+      }
+      return data;
+    });
+  }
+
+  function frameLoadWorking(id) {
+    var q = id ? ('?id=' + encodeURIComponent(id)) : '';
+    return api('GET', '/api/frame/working' + q).then(function (data) {
+      frameEd.working = data.profile || null;
+      frameEd.hasWorking = !!data.hasWorkingCopy;
+      frameEd.id = (data.profile && data.profile.id) || id || data.activeId || '';
+      paintFrameEditor();
+      var sel = $('frameProfileSel');
+      if (sel) sel.value = frameEd.id;
+      return data;
+    });
+  }
+
+  function frameLoadMigrations() {
+    return api('GET', '/api/frame/migrations').then(function (data) {
+      frameEd.backups = data.backups || [];
+      paintFrameMigrations();
+      return data;
+    }).catch(function () { return { backups: [] }; });
+  }
+
+  function paintFrameMigrations() {
+    var host = $('frameMigrationList');
+    if (!host) return;
+    clear(host);
+    if (!frameEd.backups.length) {
+      host.appendChild(el('p', 'hint', 'No v1 migration backups found.'));
+      return;
+    }
+    frameEd.backups.forEach(function (b) {
+      var row = el('div', 'frame-mig-row');
+      var text = b.id + ' · ' + (b.name || '') + ' · ' + b.file +
+        (b.undone ? ' · currently v1 (undo applied)' : '') +
+        (b.migrationNote ? ' · ' + b.migrationNote : '');
+      var label = el('div', 'hint', text);
+      label.style.flex = '1 1 320px';
+      label.style.margin = '0';
+      row.appendChild(label);
+      var undo = el('button', 'btn btn-ghost btn-sm', b.undone ? 'Undo applied' : 'Undo migration');
+      undo.type = 'button';
+      undo.disabled = !!b.undone;
+      undo.addEventListener('click', function () {
+        api('POST', '/api/frame/migrations/' + encodeURIComponent(b.id) + '/undo', {}).then(function () {
+          toast('Restored v1 backup for ' + b.id, 'ok');
+          return frameLoadList(frameEd.id).then(function () {
+            if (frameEd.id === b.id) return frameLoadWorking(b.id);
+          }).then(frameLoadMigrations);
+        }).catch(function (err) { fail(err); });
+      });
+      row.appendChild(undo);
+      var migrate = el('button', 'btn btn-ghost btn-sm', 'Migrate');
+      migrate.type = 'button';
+      migrate.addEventListener('click', function () {
+        api('POST', '/api/frame/profiles/' + encodeURIComponent(b.id) + '/migrate', {}).then(function () {
+          toast('Migrated ' + b.id + ' to schema v2', 'ok');
+          return frameLoadList(frameEd.id).then(function () {
+            if (frameEd.id === b.id) return frameLoadWorking(b.id);
+          }).then(frameLoadMigrations);
+        }).catch(function (err) { fail(err); });
+      });
+      row.appendChild(migrate);
+      host.appendChild(row);
+    });
+  }
+
+  function loadFrameEditor() {
+    return Promise.all([
+      api('GET', '/api/frame/calibration').catch(function () { return {}; }),
+      api('GET', '/api/frame/profiles').catch(function () { return {}; }),
+      api('GET', '/api/frame/working').catch(function () { return {}; }),
+      api('GET', '/api/frame/migrations').catch(function () { return {}; }),
+      api('GET', '/api/frame').catch(function () { return {}; })
+    ]).then(function (res) {
+      var cal = res[0] || {};
+      frameEd.presets = cal.presets || [];
+      frameEd.trimPresets = cal.trimPresets || {};
+      frameEd.backups = (res[3] && res[3].backups) || [];
+      if ($('frameTestPattern')) $('frameTestPattern').checked = !!(res[4] && res[4].testPattern);
+      frameEd.profiles = (res[1] && res[1].profiles) || [];
+      var sel = $('frameProfileSel');
+      if (sel) {
+        clear(sel);
+        for (var i = 0; i < frameEd.profiles.length; i++) {
+          var pr = frameEd.profiles[i];
+          sel.appendChild(makeSeqOption(pr.id, (pr.name || pr.id) + (pr.active ? ' (live)' : '')));
+        }
+      }
+      var calSel = $('frameCalPreset');
+      if (calSel) {
+        clear(calSel);
+        for (var c = 0; c < frameEd.presets.length; c++) {
+          calSel.appendChild(makeSeqOption(frameEd.presets[c].id, frameEd.presets[c].name || frameEd.presets[c].id));
+        }
+      }
+      var trimSel = $('frameTrimPreset');
+      if (trimSel) {
+        clear(trimSel);
+        trimSel.appendChild(makeSeqOption('', 'Custom'));
+        var names = {
+          aether_ice_cyan: 'Aether / Ice Cyan', silver_white: 'Silver-White',
+          violet: 'Violet', emerald: 'Emerald', amber: 'Amber'
+        };
+        Object.keys(frameEd.trimPresets).forEach(function (key) {
+          trimSel.appendChild(makeSeqOption(frameEd.trimPresets[key], names[key] || key));
+        });
+      }
+      var w = res[2] || {};
+      frameEd.working = w.profile || null;
+      frameEd.hasWorking = !!w.hasWorkingCopy;
+      frameEd.id = (w.profile && w.profile.id) || w.activeId || '';
+      if (sel && frameEd.id) sel.value = frameEd.id;
+      paintFrameEditor();
+      paintFrameMigrations();
+      frameEd.loaded = true;
+      if (calSel && frameEd.presets.length) {
+        var first = frameEd.presets[0];
+        setVal($('frameCalW'), String(first.captureW || 2400));
+        setVal($('frameCalH'), String(first.captureH || 1080));
+      }
+    }).catch(function (err) {
+      frameSetStatus('Could not load frame editor: ' + frameErrorText(err), true);
+    });
+  }
+
+  function frameWithBusy(btn, fn) {
+    if (frameEd.busy) return;
+    frameEd.busy = true;
+    setBusy(btn, true);
+    Promise.resolve().then(fn).catch(function (err) {
+      if (err && err.auth) return;
+      frameSetStatus(frameErrorText(err), true);
+      toast(frameErrorText(err), 'err');
+    }).then(function () {
+      frameEd.busy = false;
+      setBusy(btn, false);
+    });
+  }
+
+  function saveFrameWorking(btn, quiet) {
+    var p = frameEd.working;
+    if (!p) return Promise.resolve();
+    return api('PUT', '/api/frame/working', p).then(function () {
+      frameEd.hasWorking = true;
+      if (!quiet) frameSetStatus('Working copy saved (not yet live).');
+      return frameLoadWorking(frameEd.id);
+    });
+  }
+
+  function wireFrameEditor() {
+    on('frameProfileSel', 'change', function () {
+      var id = $('frameProfileSel').value;
+      frameLoadWorking(id).catch(fail);
+    });
+    on('btnFrameNew', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () {
+        return api('POST', '/api/frame/profiles', {}).then(function (resp) {
+          var id = resp.profile && resp.profile.id;
+          toast('Created profile ' + (id || ''), 'ok');
+          return frameLoadList(id).then(function () { return frameLoadWorking(id); });
+        });
+      });
+    });
+    on('btnFrameSave', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
+    on('btnFramePublish', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () {
+        return saveFrameWorking(ev.currentTarget, true).then(function () {
+          return api('POST', '/api/frame/publish', { id: frameEd.id });
+        }).then(function () {
+          toast('Frame published live', 'ok');
+          return frameLoadList(frameEd.id).then(function () { return frameLoadWorking(frameEd.id); });
+        });
+      });
+    });
+    on('btnFrameDiscard', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () {
+        return api('DELETE', '/api/frame/working?id=' + encodeURIComponent(frameEd.id)).then(function () {
+          toast('Working copy discarded', 'ok');
+          return frameLoadWorking(frameEd.id);
+        });
+      });
+    });
+    on('frameTestPattern', 'change', function () {
+      var on = !!$('frameTestPattern').checked;
+      api('POST', '/api/frame/testpattern', { on: on }).then(function () {
+        toast(on ? 'Calibration test pattern ON' : 'Test pattern OFF', 'ok');
+      }).catch(function (err) {
+        $('frameTestPattern').checked = !on;
+        fail(err);
+      });
+    });
+    function applyGeometry() {
+      var p = frameEd.working;
+      if (!p) return;
+      var top = Math.max(0, Math.min(1080, toInt($('frameTopHeight').value, 135)));
+      var bot = Math.max(0, Math.min(1080 - top, toInt($('frameBottomHeight').value, 96)));
+      var link = !!$('frameLinkBottom').checked;
+      p.frame = { topHeight: top, bottomHeight: bot, linkBottomHeight: link };
+      var win = frameEl(p, 'window');
+      if (!win) {
+        for (var i = 0; i < (p.elements || []).length; i++) if (p.elements[i].type === 'window') { win = p.elements[i]; break; }
+      }
+      if (win) {
+        win.x = 0;
+        win.y = top;
+        win.w = 1920;
+        win.h = 1080 - top - bot;
+      }
+      paintFrameEditor();
+    }
+    ['frameTopHeight', 'frameBottomHeight', 'frameLinkBottom'].forEach(function (id) {
+      on(id, 'change', applyGeometry);
+    });
+    on('btnFrameSaveZones', 'click', function (ev) {
+      applyGeometry();
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
+    on('btnFrameAddZone', 'click', function () {
+      var p = frameEd.working;
+      if (!p) return;
+      if (!Array.isArray(p.protectedZones)) p.protectedZones = [];
+      var n = p.protectedZones.length + 1;
+      p.protectedZones.push({ id: 'zone' + n, name: 'Custom zone ' + n, x: 600, y: 135, w: 100, h: 100, on: false });
+      paintFrameZones();
+    });
+    on('frameTrimPreset', 'change', function () {
+      var hex = $('frameTrimPreset').value;
+      if (/^#[0-9a-fA-F]{6}$/.test(hex)) frameApplyTrim(hex);
+    });
+    on('frameTrimColor', 'change', function () {
+      frameApplyTrim($('frameTrimColor').value);
+    });
+    on('frameApplyTrim', 'change', function () {
+      if (!frameEd.working) return;
+      frameEd.working.applyTrimToOverlays = !!$('frameApplyTrim').checked;
+    });
+    on('btnFrameSaveHeads', 'click', function (ev) {
+      applyFrameHeadsFromUi();
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
+    SIDES.forEach(function (side) {
+      var sel = $(side === 'blue' ? 'frameHeadsOrderBlue' : 'frameHeadsOrderRed');
+      var inp = $(side === 'blue' ? 'frameHeadsCustomBlue' : 'frameHeadsCustomRed');
+      if (sel) sel.addEventListener('change', function () {
+        if (inp) inp.disabled = sel.value !== 'custom';
+      });
+    });
+    on('frameCalPreset', 'change', function () {
+      var id = $('frameCalPreset').value;
+      for (var i = 0; i < frameEd.presets.length; i++) {
+        if (frameEd.presets[i].id === id) {
+          setVal($('frameCalW'), String(frameEd.presets[i].captureW));
+          setVal($('frameCalH'), String(frameEd.presets[i].captureH));
+        }
+      }
+    });
+    on('btnFrameAnalyze', 'click', function (ev) {
+      frameWithBusy(ev.currentTarget, function () {
+        var req = {
+          preset: $('frameCalPreset').value,
+          captureW: toInt($('frameCalW').value, 2400),
+          captureH: toInt($('frameCalH').value, 1080)
+        };
+        if (frameEd.working && frameEd.working.frame) {
+          req.topHeight = frameEd.working.frame.topHeight;
+          req.bottomHeight = frameEd.working.frame.bottomHeight;
+          req.linkBottomHeight = !!frameEd.working.frame.linkBottomHeight;
+        }
+        return api('POST', '/api/frame/calibration/analyze', req).then(function (resp) {
+          frameEd.calResult = resp.result || null;
+          var out = $('frameCalResult');
+          if (out) out.textContent = JSON.stringify(frameEd.calResult, null, 2);
+          $('frameCalApplyRow').hidden = !frameEd.calResult;
+        });
+      });
+    });
+    on('btnFrameApplyZones', 'click', function (ev) {
+      var r = frameEd.calResult;
+      if (!r || !frameEd.working) return;
+      frameEd.working.protectedZones = (r.suggestedProtectedZones || []).slice();
+      paintFrameZones();
+      frameWithBusy(ev.currentTarget, function () { return saveFrameWorking(ev.currentTarget, false); });
+    });
+  }
+
+  function applyFrameHeadsFromUi() {
+    var p = frameEd.working;
+    if (!p) return;
+    SIDES.forEach(function (side) {
+      var e = frameHeadEl(p, side);
+      if (!e) return;
+      if (!e.props) e.props = {};
+      var sel = $(side === 'blue' ? 'frameHeadsOrderBlue' : 'frameHeadsOrderRed');
+      var inp = $(side === 'blue' ? 'frameHeadsCustomBlue' : 'frameHeadsCustomRed');
+      var order = sel ? sel.value : 'pick';
+      e.props.order = order;
+      if (order === 'custom') {
+        var raw = inp ? inp.value : '';
+        var parts = String(raw).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        e.props.customOrder = parts;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Event wiring
   // ---------------------------------------------------------------------
   function on(id, evt, fn) {
@@ -4483,6 +5120,9 @@ function openSyncModal() {
       copyUrl($('frameUrl'));
     });
 
+    // --- Broadcast Frame editor ---
+    wireFrameEditor();
+
     // --- Data & backup ---
     on('btnBackup', 'click', downloadBackup);
     on('btnRestore', 'click', restoreBackup);
@@ -4592,6 +5232,7 @@ function openSyncModal() {
     activateSection(sectionFromHash(), false);
     renderDisplayUrls();
     refreshButtons();
+    loadFrameEditor();
     // Web fonts can land after the first paint and change every text width;
     // re-render once they are ready so labels and tiles are never laid out
     // against a fallback font.

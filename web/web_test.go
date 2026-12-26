@@ -8,8 +8,13 @@ import (
 )
 
 // maxOverlayJS is the per-page JavaScript budget (inline scripts plus
-// referenced local scripts) for the OBS overlays.
-const maxOverlayJS = 40 * 1024
+// referenced local scripts) for the OBS overlays. The frame overlay is a full
+// profile renderer (shapes, gradients, score pips, casters, tokens), so it has
+// its own slightly larger budget.
+const (
+	maxOverlayJS      = 40 * 1024
+	maxFrameOverlayJS = 64 * 1024
+)
 
 var (
 	scriptTagRE  = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
@@ -70,6 +75,7 @@ func TestOverlayPagesEmbedded(t *testing.T) {
 		"index.html",
 		"display.html",
 		"loading.html",
+		"frame.html",
 		"static/store.js",
 	} {
 		if got := readEmbedded(t, name); len(got) == 0 {
@@ -81,7 +87,7 @@ func TestOverlayPagesEmbedded(t *testing.T) {
 func TestPagesAvoidFaviconRequest(t *testing.T) {
 	// A data: favicon keeps browsers from requesting /favicon.ico (which the
 	// server intentionally does not serve) and logging a 404 in the console.
-	for _, name := range []string{"index.html", "display.html", "loading.html"} {
+	for _, name := range []string{"index.html", "display.html", "loading.html", "frame.html"} {
 		src := readEmbedded(t, name)
 		if !strings.Contains(src, `<link rel="icon" href="data:,">`) {
 			t.Errorf("%s is missing the inline empty favicon link", name)
@@ -90,7 +96,7 @@ func TestPagesAvoidFaviconRequest(t *testing.T) {
 }
 
 func TestOverlaysHaveNoExternalDependencies(t *testing.T) {
-	for _, name := range []string{"display.html", "loading.html", "static/store.js"} {
+	for _, name := range []string{"display.html", "loading.html", "frame.html", "static/store.js"} {
 		src := readEmbedded(t, name)
 		// The inline SVG hex background carries the SVG XML namespace; that is
 		// an identifier, not a network fetch.
@@ -108,13 +114,19 @@ func TestOverlaysHaveNoExternalDependencies(t *testing.T) {
 }
 
 func TestOverlayJavaScriptBudget(t *testing.T) {
-	for _, name := range []string{"display.html", "loading.html"} {
+	budgets := map[string]int{
+		"display.html": maxOverlayJS,
+		"loading.html": maxOverlayJS,
+		"frame.html":   maxFrameOverlayJS,
+	}
+	for _, name := range []string{"display.html", "loading.html", "frame.html"} {
 		src := readEmbedded(t, name)
 		scan := scanScripts(t, name, src)
 		total := scan.inlineBytes + scan.localBytes
-		if total > maxOverlayJS {
+		budget := budgets[name]
+		if total > budget {
 			t.Errorf("%s ships %d bytes of JavaScript (inline %d + local %d); budget is %d",
-				name, total, scan.inlineBytes, scan.localBytes, maxOverlayJS)
+				name, total, scan.inlineBytes, scan.localBytes, budget)
 		}
 		if scan.inlineBytes == 0 {
 			t.Errorf("%s has no inline overlay script", name)
@@ -126,7 +138,7 @@ func TestOverlayJavaScriptBudget(t *testing.T) {
 }
 
 func TestOverlaysDoNotUseUnsafeDOMAPIs(t *testing.T) {
-	for _, name := range []string{"display.html", "loading.html", "static/store.js"} {
+	for _, name := range []string{"display.html", "loading.html", "frame.html", "static/store.js"} {
 		src := readEmbedded(t, name)
 		// Inline scripts are the only executable part of the HTML pages.
 		if name == "static/store.js" {
@@ -145,7 +157,7 @@ func TestOverlaysDoNotUseUnsafeDOMAPIs(t *testing.T) {
 }
 
 func TestOverlayScriptsReferenceKnownElements(t *testing.T) {
-	for _, name := range []string{"display.html", "loading.html"} {
+	for _, name := range []string{"display.html", "loading.html", "frame.html"} {
 		src := readEmbedded(t, name)
 		ids := make(map[string]bool)
 		for _, m := range staticIDRE.FindAllStringSubmatch(src, -1) {
@@ -228,7 +240,7 @@ func TestOverlayBroadcastSafe(t *testing.T) {
 		"'PAUSED'", `"PAUSED"`, "— PAUSED —", "RECONNECTING", "'LIVE'", `"LIVE"`,
 		"'TURN '", `"TURN "`, "'STEP '", `"STEP "`, "showToast", "role=\"status\"", "aria-live",
 	}
-	for _, name := range []string{"display.html", "loading.html"} {
+	for _, name := range []string{"display.html", "loading.html", "frame.html"} {
 		src := readEmbedded(t, name)
 		scan := scanScripts(t, name, src)
 		js := strings.Join(scan.inline, "\n")
@@ -290,6 +302,59 @@ func TestLoadingOverlayHooks(t *testing.T) {
 	}
 }
 
+func TestFrameOverlayHooks(t *testing.T) {
+	src := readEmbedded(t, "frame.html")
+	scan := scanScripts(t, "frame.html", src)
+	if len(scan.refs) != 1 || scan.refs[0] != "/static/store.js" {
+		t.Fatalf("frame.html should load exactly /static/store.js, got %v", scan.refs)
+	}
+	for _, id := range []string{"viewport", "stage", "root"} {
+		if !strings.Contains(src, `id="`+id+`"`) {
+			t.Errorf("frame.html is missing #%s", id)
+		}
+	}
+	for _, want := range []string{
+		"DraftKit.Store",
+		"DraftKit.isSafeUrl",
+		"/api/frame",
+		"testPattern",
+		"payload.testPattern",
+		"'casters'",
+		"'gamePlate'",
+		"'teamBlock'",
+		"'minimapFrame'",
+		"GAME {game}",
+		"displayGame",
+		"preload",
+		"decode",
+		"document.fonts",
+		"font-display: block",
+		"tabular-nums",
+		"lh = 1.5",
+		"'Noto Sans Myanmar'",
+		"'Oxanium'",
+		"/fonts/oxanium-latin-700.woff2",
+		"/fonts/oxanium-latin-800.woff2",
+		"/fonts/noto-sans-myanmar-myanmar-400.woff2",
+		"/fonts/noto-sans-myanmar-myanmar-700.woff2",
+		"store.on('frame'",
+		"refetch",
+		"lastRev",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("frame.html is missing expected hook %q", want)
+		}
+	}
+	// The game plate must fall back to GAME 1 when GameNo is 0 (reset state).
+	if !strings.Contains(src, "return n < 1 ? 1 : n;") {
+		t.Errorf("frame.html must clamp the displayed game number to at least 1")
+	}
+	// A transparent cutout: the stage/body must not paint an opaque backdrop.
+	if strings.Contains(src, "background: #0") || strings.Contains(src, "background: #1") {
+		t.Errorf("frame.html must keep the page backdrop transparent")
+	}
+}
+
 func TestStoreContract(t *testing.T) {
 	src := readEmbedded(t, "static/store.js")
 	for _, want := range []string{
@@ -304,6 +369,8 @@ func TestStoreContract(t *testing.T) {
 		"listen('heroes'",
 		"listen('spells'",
 		"listen('toast'",
+		"listen('frame'",
+		"self.frame = payload",
 		"remainingMs",
 		"timerSeconds",
 		"timerLive",
@@ -425,11 +492,13 @@ func TestAdminPageRequiredElements(t *testing.T) {
 		"btnAddHero", "poolSearch", "poolRoleChips", "poolSort", "poolCount", "heroPoolGrid",
 		"btnAddSpell", "spellCount", "spellList",
 		// Tournament & display
-		"tourDirty", "tourName", "tourStage", "tourMatch", "tourBestOf", "tourDate",
+		"tourDirty", "tourName", "tourStage", "tourMatch", "tourBestOf", "tourDate", "tourGameNo",
 		"btnSaveTournament", "btnResetTournament",
+		"btnResetSeries", "nextGameHint",
 		"dispShowPlayerNames", "dispShowHeroRoles", "dispShowTeamLogos", "dispShowScores",
-		"dispShowHexBg", "dispShowDraftOrder", "displayUrl", "loadingUrl",
-		"btnCopyDisplay", "btnCopyLoading", "btnOpenDisplay", "btnOpenLoading",
+		"dispShowHexBg", "dispShowDraftOrder", "displayUrl", "loadingUrl", "frameUrl",
+		"btnCopyDisplay", "btnCopyLoading", "btnCopyFrame",
+		"btnOpenDisplay", "btnOpenLoading", "btnOpenFrame",
 		// Data & backup
 		"dataRevText", "dataSessionText", "dataHeroCount", "dataSpellCount",
 		"btnBackup", "restoreFile", "btnRestore",
@@ -510,6 +579,11 @@ func TestAdminScriptHooksAndEndpoints(t *testing.T) {
 		"/api/settings",
 		"/api/tournament",
 		"/api/teams/",
+		"/api/series/reset",
+		"/frame",
+		"seriesDecided",
+		"displayGameNo",
+		"nextGameOutcome",
 		"/players/",
 		"/logo",
 		"/photo",
@@ -597,7 +671,7 @@ func TestManualOverrideRemoved(t *testing.T) {
 }
 
 func TestOverlaysPreloadSelfHostedFonts(t *testing.T) {
-	for _, name := range []string{"display.html", "loading.html", "index.html"} {
+	for _, name := range []string{"display.html", "loading.html", "frame.html", "index.html"} {
 		src := readEmbedded(t, name)
 		for _, want := range []string{
 			`rel="preload"`,
@@ -656,6 +730,10 @@ func TestEmbeddedFontsPresent(t *testing.T) {
 		"chakra-petch-thai-700.woff2",
 		"orbitron-latin-700.woff2",
 		"orbitron-latin-900.woff2",
+		"oxanium-latin-700.woff2",
+		"oxanium-latin-800.woff2",
+		"noto-sans-myanmar-myanmar-400.woff2",
+		"noto-sans-myanmar-myanmar-700.woff2",
 		"LICENSE.txt",
 	} {
 		raw, err := fs.ReadFile(Fonts(), name)

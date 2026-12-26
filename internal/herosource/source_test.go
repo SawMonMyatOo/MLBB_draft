@@ -195,10 +195,11 @@ func TestBuildDiffAndApply(t *testing.T) {
 		{Source: KindOfficial, ID: "official:3", Number: 3, Name: "Saber", Roles: []string{"Assassin"},
 			AvatarURL: "https://cdn/a3.png"},
 	}
-	// Local: Miya exists and matches exactly; Arlott exists but the admin
-	// set tier S and crop; Saber does not exist; Balmond is local-only.
+	// Local: Miya exists and matches exactly (including local images); Arlott
+	// exists but the admin set tier S and crop and has no stored image yet;
+	// Saber does not exist; Balmond is local-only.
 	local := []draft.Hero{
-		{ID: 10, Name: "Miya", Role: "Marksman", Lanes: []string{"Gold"}, Tier: "A", Avatar: "/assets/aa/" + strings.Repeat("a", 64) + ".webp", CropX: 50, CropY: 50},
+		{ID: 10, Name: "Miya", Role: "Marksman", Lanes: []string{"Gold"}, Tier: "A", Avatar: "/assets/aa/" + strings.Repeat("a", 64) + ".webp", Portrait: "/assets/aa/" + strings.Repeat("b", 64) + ".webp", CropX: 50, CropY: 50},
 		{ID: 11, Name: "Arlott", Role: "Mage", Tier: "S", CropX: 10, CropY: 90, Edited: []string{"role", "tier", "crop"}},
 		{ID: 12, Name: "Balmond", Role: "Fighter", Tier: "B"},
 	}
@@ -213,7 +214,7 @@ func TestBuildDiffAndApply(t *testing.T) {
 	for _, f := range d.Updated[0].Fields {
 		fields = append(fields, f.Field)
 	}
-	if strings.Join(fields, ",") != "role,role2,lanes" {
+	if strings.Join(fields, ",") != "role,role2,lanes,avatar" {
 		t.Errorf("Arlott changed fields = %v", fields)
 	}
 	for _, f := range d.Updated[0].Fields {
@@ -300,6 +301,55 @@ func TestApplyDownloadsImagesThroughResolver(t *testing.T) {
 	}
 	if out[0].Img != out[0].Avatar {
 		t.Error("legacy Img field was not mirrored to the avatar")
+	}
+}
+
+func TestDiffAndApplyRefetchMissingHeroImage(t *testing.T) {
+	// Hero was imported earlier but image is missing (e.g. previous lazy
+	// placeholder parse/download failure). Re-sync must surface it as updated
+	// and download the image instead of leaving it unchanged.
+	remote := []RemoteHero{{Source: KindFandom, ID: "fandom:Alice", Name: "Alice", Roles: []string{"Mage"},
+		AvatarURL: "https://cdn.example/Alice.png", PortraitURL: "https://cdn.example/Alice.png"}}
+	local := []draft.Hero{{ID: 7, Name: "Alice", Role: "Mage", Tier: "B", CropX: 50, CropY: 50}}
+	d := BuildDiff(KindFandom, remote, local)
+	if len(d.Updated) != 1 || len(d.Unchanged) != 0 {
+		t.Fatalf("expected missing-image hero to be updated, got new=%d updated=%d unchanged=%d", len(d.New), len(d.Updated), len(d.Unchanged))
+	}
+	var gotAvatarField bool
+	for _, f := range d.Updated[0].Fields {
+		if f.Field == "avatar" {
+			gotAvatarField = true
+		}
+	}
+	if !gotAvatarField {
+		t.Fatalf("avatar field change not reported: %+v", d.Updated[0].Fields)
+	}
+	out, res := Apply(d, local, ImportOptions{FetchImages: true, ResolveImageURL: func(url, kind string) (string, error) {
+		return "/assets/aa/" + strings.Repeat("c", 64) + ".webp", nil
+	}})
+	if res.ImagesStored != 2 {
+		t.Fatalf("images stored = %d, want 2 (avatar+portrait)", res.ImagesStored)
+	}
+	if out[0].Avatar == "" || out[0].Portrait == "" || out[0].Img == "" {
+		t.Fatalf("image not applied: %+v", out[0])
+	}
+}
+
+func TestApplyRefetchesBadDataPlaceholderImage(t *testing.T) {
+	remote := []RemoteHero{{Source: KindFandom, ID: "fandom:Alice", Name: "Alice", Roles: []string{"Mage"},
+		AvatarURL: "https://cdn.example/Alice.png", PortraitURL: "https://cdn.example/Alice.png"}}
+	// Bad old value from lazy-placeholder parse.
+	local := []draft.Hero{{ID: 7, Name: "Alice", Role: "Mage", Tier: "B", CropX: 50, CropY: 50,
+		Avatar: "data:image/gif;base64,R0lGODlhAQABAIABAAAAAP///yH5BAEAAAEALAAAAAABAAEAQAICTAEAOw%3D%3D", Portrait: "data:image/gif;base64,R0lGODlhAQABAIABAAAAAP///yH5BAEAAAEALAAAAAABAAEAQAICTAEAOw%3D%3D"}}
+	d := BuildDiff(KindFandom, remote, local)
+	if len(d.Updated) != 1 {
+		t.Fatalf("expected data: placeholder hero to be updated, got new=%d updated=%d unchanged=%d", len(d.New), len(d.Updated), len(d.Unchanged))
+	}
+	out, res := Apply(d, local, ImportOptions{FetchImages: true, ResolveImageURL: func(url, kind string) (string, error) {
+		return "/assets/aa/" + strings.Repeat("d", 64) + ".webp", nil
+	}})
+	if res.ImagesStored != 2 || strings.HasPrefix(out[0].Avatar, "data:") {
+		t.Fatalf("placeholder not repaired: stored=%d avatar=%q", res.ImagesStored, out[0].Avatar)
 	}
 }
 

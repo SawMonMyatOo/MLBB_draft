@@ -1,8 +1,8 @@
 # MLBB Draft — Control Panel & OBS Overlays
 
 A complete rewrite of the Mobile Legends: Bang Bang tournament draft tool in Go: a live
-pick/ban draft engine, an admin control panel, and two OBS-ready browser sources
-(broadcast display and loading screen).
+pick/ban draft engine, an admin control panel, and three OBS-ready browser sources
+(broadcast display, loading screen and the profile-driven broadcast frame).
 
 - **One static binary** (`CGO_ENABLED=0`) with the web UI embedded — no Node.js, no
   Python, no database, no npm, no runtime CDN.
@@ -35,6 +35,7 @@ Open:
 | `http://localhost:3000/` | Admin control panel |
 | `http://localhost:3000/display` | 1920×1080 broadcast display overlay (OBS browser source) |
 | `http://localhost:3000/loading` | 1920×1080 loading screen overlay (OBS browser source) |
+| `http://localhost:3000/frame` | 1920×1080 transparent broadcast frame overlay (OBS browser source) |
 | `http://localhost:3000/healthz` | Health check (`ok`) |
 
 On Windows without `make`, use the `go build` / `go run` commands shown above.
@@ -54,8 +55,9 @@ On Windows without `make`, use the `go build` / `go run` commands shown above.
 | `AUTO_IMPORT_HEROES` | `false` | Import new heroes automatically after a check. |
 
 > **Set `ADMIN_TOKEN` whenever the port is reachable by anyone else.** Overlays
-> (`/display`, `/loading`) and their read-only data (`/api/state`, `/api/heroes`,
-> `/api/spells`, `/api/events`) stay public so OBS or other machines can display them
+> (`/display`, `/loading`, `/frame`) and their read-only data (`/api/state`,
+> `/api/heroes`, `/api/spells`, `/api/events`, `/api/frame`, `/api/frame/profiles`,
+> `/api/casters`, `/api/media`) stay public so OBS or other machines can display them
 > without credentials. For internet exposure put the server behind an HTTPS reverse
 > proxy.
 
@@ -76,7 +78,8 @@ On Windows without `make`, use the `go build` / `go run` commands shown above.
   timeout: **auto-advance** off pauses the clock, on either skips the step or picks a
   random unused hero (`skip` / `random`). Overtime grants each side extra time on their
   own steps and shows a `+OT` badge on the overlay.
-- **Live control:** Start, Pause, Resume, Skip step, Undo last action, Reset draft.
+- **Live control:** Start, Pause, Resume, Skip step, Undo last action, Reset Draft and
+  Reset Series (clears both scores, sets Game No to 0 and resets the draft).
 - **Quick Ban / Pick:** click a hero to apply it to the live step, or use manual override
   modes (Ban blue/red, Pick blue/red) that do not advance the draft.
 - **Swap phase:** after the pick steps, swap any two of the five picks per team, then
@@ -96,9 +99,12 @@ On Windows without `make`, use the `go build` / `go run` commands shown above.
   (X/Y, applied as `object-position` on the overlays), role, secondary role, tier and
   lanes; search, role filter and A–Z / by-ID sorting.
 - **Spell Pool:** add/edit/delete battle spells with icon upload/URL, and reorder them.
-- **Tournament Info:** tournament name, stage, match, best-of and date.
+- **Tournament Info:** tournament name, stage, match, best-of, date and a read-only
+  **Game No** field driven by the draft panel (never typed by the operator; see
+  *Game number semantics* below).
 - **Display Settings:** toggle player names, hero roles, team logos, scores, hex
-  background and draft order on the overlays; copy the OBS display and loading URLs.
+  background and draft order on the display and loading overlays; copy/open the OBS
+  display, loading and frame URLs.
 - **Data & Backup:** download a `.zip` backup, restore from a backup, session statistics.
 
 The panel is framework-free: every dynamic value is written with `textContent` or
@@ -107,7 +113,7 @@ revision counter and the SSE stream.
 
 ### OBS overlays
 
-Create two **Browser Sources** at **1920×1080** (no custom CSS needed):
+Create three **Browser Sources** at **1920×1080** (no custom CSS needed):
 
 - `http://<server>:3000/display` — broadcast display: team names, codes, logos, scores,
   tournament footer, timer digits and bar, the acting team's action label
@@ -116,21 +122,50 @@ Create two **Browser Sources** at **1920×1080** (no custom CSS needed):
 - `http://<server>:3000/loading` — loading screen: team headers with logos, `VS`, five
   player cards per side with the cropped hero portrait, battle spell icon, player photo
   and name. Missing images fall back to initials/placeholders, never to remote assets.
+- `http://<server>:3000/frame` — broadcast frame: a transparent 1920×1080 canvas whose
+  **game window** is fully transparent (alpha 0) so the game capture shows through, with
+  the profile's bands, trims, team names/logos, series scores (numeral and/or win pips),
+  the `GAME n` plate, minimap frame, casters, season/stage text and sponsor strip drawn
+  around it. It renders the active Frame profile (`ucsm-default` by default) from
+  `GET /api/frame` and follows the live SSE `frame` revision, so profile, caster and
+  test-pattern changes apply without reloading. The plate shows `GAME 1` when Game No is
+  0 (after a reset), otherwise `GAME <Game No>`. Text is written with `textContent`
+  only, and missing images fall back gracefully.
 
-Both pages preload and decode every hero avatar and portrait (plus team logos and spell
-icons) referenced by the current state before showing them, keep their own local
-countdown synced to the server clock, and update in place over SSE. When the admin swaps
-sides they slide across and cross-fade in about 500 ms without ever flashing empty.
+  The built-in profile uses the same design language as the rest of the package: the
+  `/display` palette (gold `#D7B45A` / `#FFE29A` trims, soft blue `#6BB9FF` and red
+  `#FF7474` team colours, near-black panels `#0D1019`/`#0B0D15`, warm text `#F2ECDF`),
+  the display's Chakra Petch team names and numerals, a hex-patterned header with the
+  gold underline, blue/red side columns with score plates, the gold gradient `GAME n`
+  plate and the gold-trimmed minimap frame — so the frame, display and loading screen
+  look like one broadcast package. Every colour is a `theme` token (`blue`, `red`,
+  `gold`, `goldLight`, `base`, `purple`, `silver`, `bg`, `text`, `blueBase`, `redBase`,
+  `blueText`, `redText`, `blueGlow`, `redGlow`, `goldGlow`, `blueTint`, `redTint`,
+  `blueTintSoft`, `redTintSoft`) that can be recoloured in the profile. A stored
+  `ucsm-default` profile that still carries the old palette is upgraded to the new
+  bundled layout automatically on start; recoloured or edited profiles are left alone.
 
-JavaScript payloads are kept small (under 40 KB per page including the shared script) and
-there are no external fonts, scripts or images.
+The display and loading pages preload and decode every hero avatar and portrait (plus team
+logos and spell icons) referenced by the current state before showing them, keep their own
+local countdown synced to the server clock, and update in place over SSE. When the admin
+swaps sides they slide across and cross-fade in about 500 ms without ever flashing empty.
+The frame page preloads/decodes its media and waits for its self-hosted webfonts
+(Oxanium, Chakra Petch, Orbitron, Noto Sans Myanmar for Burmese text with a ≥ 1.5
+line-height) before its first paint, keeps the last good frame if SSE drops and
+re-fetches on reconnect (frame events are not replayed).
+
+JavaScript payloads are kept small (display/loading under 40 KB per page including the
+shared script; the frame renderer under 64 KB) and there are no external fonts, scripts
+or images.
 
 #### What may appear on air (broadcast-safe vs operator-only)
 
 By construction — the overlay scripts contain no render code for the operator
-elements — `/display` and `/loading` only ever show broadcast information.
+elements — `/display`, `/loading` and `/frame` only ever show broadcast information.
+The frame's calibration test pattern is only drawn while the admin explicitly enables
+it and never together with the live frame.
 
-| Broadcast-safe (stays on air) | Operator-only (never on `/display` or `/loading`) |
+| Broadcast-safe (stays on air) | Operator-only (never on `/display`, `/loading` or `/frame`) |
 | --- | --- |
 | Timer digits and bar | `PAUSED` text or banner (unless the *Pause indicator* toggle is on) |
 | Active-side chevrons (section E) | `TURN x/y`, `STEP x/y` counters |
@@ -169,10 +204,45 @@ In a best-of series the teams alternate sides every game.
 - Swapping is only allowed while the draft is idle (no bans or picks locked). In any other
   state the API returns `409 {"code":"DRAFT_IN_PROGRESS"}` and the button is disabled with
   the hint *Reset the draft first*.
-- **Next Game** asks *Who won?* (Blue / Red / No result), *Swap sides* (default on) and
-  *Increment game number* (default on, "Game 2" → "Game 3"). Confirming adds a point to
-  the winner, swaps sides if ticked, updates the match label and resets the draft — all in
-  one atomic action.
+- **Next Game** asks *Who won?* (Blue / Red / No result) and *Swap sides* (default on).
+  Confirming scores the winner, swaps sides if ticked, advances Game No (automatic — there
+  is no manual increment switch), updates the match label and resets the draft — all in
+  one atomic action. It is disabled and refused once the series is decided.
+- **Reset Series** clears both scores, sets Game No to 0 (the frame shows `GAME 1`) and
+  resets the draft, keeping teams, players, logos, order and settings.
+
+### Game number semantics (automatic Game No)
+
+Game No is derived from the draft panel and cannot be typed. The server stores
+`tournament.gameNo`; the frame and every `{game}` token display
+`max(1, gameNo)`.
+
+| Situation | Stored Game No | Shown on frame / `{game}` |
+| --- | --- | --- |
+| Fresh install / migrated legacy data | `1` | `GAME 1` |
+| Reset Draft / Reset Series | `0` | `GAME 1` |
+| Next Game, ordinary result | previous plate + 1 (at least 2) | `GAME 2`, `GAME 3`, … |
+| Next Game, deciding result (winner reaches wins needed) | unchanged (`max(1, current)`) | the game just played |
+
+- **Best Of bounds:** with a Best Of 5, wins needed is 3 and the plate runs `GAME 1` …
+  `GAME 5`. Game No never exceeds the Best Of; lowering Best Of below the stored Game No
+  is rejected (`400 INVALID_GAME_NO`).
+- **Series decided:** as soon as either team reaches the wins needed (BO5 → 3, BO3 → 2,
+  BO7 → 4, BO1 → 1), Next Game is locked. A deciding result keeps the plate on the game
+  just played (no phantom next game); any further Next Game returns
+  `409 {"code":"SERIES_DECIDED"}`.
+- **Last possible game:** on the final game of the series (for example Game 5 at 2–2) a
+  *No result* Next Game cannot advance past the Best Of and returns
+  `409 {"code":"GAME_LIMIT_REACHED"}`; a Blue/Red win is accepted and decides the series.
+- **From reset:** Reset stores Game No `0` so the frame shows `GAME 1`. The next Next Game
+  moves the plate to `GAME 2` and stores Game No `2` (the skipped raw `1` is only the
+  display clamp).
+- **Labels and caster auto-show:** the match label stays in sync with the displayed plate
+  (`Game 1`, `Game 2`, …), and the caster auto-show triggers when the displayed game
+  advances — not when Reset Draft returns Game No to 0.
+
+`PATCH /api/series` still accepts `{gameNo}` for scripts, bounded to `0..bestOf`; the
+admin UI does not expose it.
 
 ---
 
@@ -495,16 +565,21 @@ events. Errors are `{ "error": "...", "code": "..." }`.
 | --- | --- | --- |
 | `GET /healthz` | public | Health check. |
 | `GET /api/state`, `GET /api/heroes`, `GET /api/spells` | public | Current state and catalogs. |
-| `GET /api/events` | public | SSE stream: `snapshot`, `state`, `heroes`, `spells`, `toast` (with optional `action`), `job`, `heroesAvailable`. |
+| `GET /api/events` | public | SSE stream: `snapshot`, `state`, `heroes`, `spells`, `toast` (with optional `action`), `job`, `heroesAvailable`, `frame` (carries its own `rev`; not replayed). |
+| `GET /api/frame`, `GET /api/frame/profiles`, `GET /api/frame/profiles/{id}`, `GET /api/frame/profiles/{id}/export`, `GET /api/frame/working` | public (`working` admin) | Live frame payload (active profile, resolved media, casters, `testPattern`), profile list/detail/export, working copy. |
+| `POST \| PUT \| PATCH \| DELETE /api/frame/profiles…`, `POST /api/frame/import`, `PUT /api/frame/working`, `POST /api/frame/publish`, `POST /api/frame/testpattern` | admin | Frame profile CRUD, duplicate/activate, import, working-copy edits/publish and test-pattern toggle. |
+| `POST /api/series/score`, `PATCH /api/series`, `POST /api/series/reset` | admin | Direct score adjustment, bounded series settings (`bestOf`, `gameNo` 0..BestOf, `season`), reset scores + Game No to 0. |
+| `GET /api/casters`, `GET /api/media` | public | Caster list/show state and Media Library listings (public fields only). |
+| `POST \| PATCH \| DELETE /api/casters…`, `POST /api/casters/show\|hide`, `POST \| PATCH \| DELETE /api/media…`, `POST /api/media/zip`, `POST /api/media/folders` | admin | Caster management, on-air show/hide timer, Media Library uploads/folders/rename/delete. |
 | `POST /api/login`, `POST /api/logout`, `GET /login` | — | Token login/logout (`ADMIN_TOKEN`); sets/clears the `mlbb_admin` HttpOnly cookie. |
 | `POST /api/draft/start\|pause\|resume\|skip\|undo\|reset\|finish-swap` | admin | Draft lifecycle control. |
 | `POST /api/draft/lock`, `PATCH /api/draft/picks/{side}/{slot}`, `POST /api/draft/swap` | admin | Lock a ban/pick (`{expectedStep, heroId, slot, playerIndex, spellId}`), change a pick's player/spell, swap two picks `{side,i,j}`. |
 | `POST /api/draft/skip-slot`, `POST /api/draft/skip-turn` | admin | Skip the current slot or every remaining slot in the turn. |
-| `POST /api/teams/swap-sides`, `POST /api/teams/swap-sides/undo`, `POST /api/teams/next-game` | admin | Swap Blue/Red (`{moveScores, movePlayers}`, idle only, `409 DRAFT_IN_PROGRESS` otherwise), undo the swap, score + swap + renumber + reset (`{winner, swap, increment}`). |
+| `POST /api/teams/swap-sides`, `POST /api/teams/swap-sides/undo`, `POST /api/teams/next-game` | admin | Swap Blue/Red (`{moveScores, movePlayers}`, idle only, `409 DRAFT_IN_PROGRESS` otherwise), undo the swap, score + swap + auto-advance Game No + reset (`{winner, swap, increment}`; `409 SERIES_DECIDED` / `GAME_LIMIT_REACHED`). |
 | `POST /api/heroes/sync`, `POST /api/heroes/check`, `POST /api/heroes/import`, `GET /api/heroes/available`, `GET /api/jobs/{id}` | admin (`available` public) | Background hero sync job, diff check, import selected rows, availability badge, job progress. |
 | `GET /api/assets/stats`, `POST /api/assets/optimize[?dryRun=1]` | admin | Stored image count/size/encoder and the recompression run. |
 | `PUT /api/sequence`, `POST /api/sequence/preset/{ranked\|tournament\|legacy20}` | admin | Save a custom ban/pick order or load a preset (idle only). |
-| `PATCH /api/settings`, `PATCH /api/tournament` | admin | Timers, rules, display toggles, sorting; tournament info. |
+| `PATCH /api/settings`, `PATCH /api/tournament` | admin | Timers, rules, display toggles, sorting; tournament info (`gameNo` bounded to `0..bestOf`, `400 INVALID_GAME_NO`). |
 | `PATCH /api/teams/{blue\|red}` | admin | Team name, code, score. |
 | `PUT /api/teams/{side}/players/{0-4}` | admin | Player name, role, spell. |
 | `POST\|DELETE /api/teams/{side}/logo`, `POST\|DELETE /api/teams/{side}/players/{i}/photo` | admin | Image upload (multipart field `file`) / removal. |
@@ -531,7 +606,9 @@ Or via `make`: `make test`, `make test-race`, `make vet`, `make fmt-check`, `mak
 
 ```text
 cmd/mlbb-draft/      CLI entry point (serve, migrate, import-heroes, optimize, backup, restore)
-internal/draft/      pure draft engine, presets, validation, timer state machine
+internal/draft/      pure draft engine, presets, validation, timer state machine, series/game number rules
+internal/frame/      frame profile model, validation, tokens and the default UCSM layout
+internal/media/      Media Library storage and metadata
 internal/store/      atomic JSON persistence and backup zip handling
 internal/assets/     image optimizer (WebP via cwebp with a Go fallback), content-addressed storage
 internal/herosource/ official + Fandom adapters, diff and edited-field protection
@@ -541,7 +618,7 @@ internal/api/        HTTP server, auth, handlers, SSE integration, scheduler
 internal/sse/        fan-out event hub
 internal/importer/   legacy state migration and hero roster/portrait import
 seed/                embedded default heroes, spells and state
-web/site/            embedded admin panel, display overlay, loading overlay
+web/site/            embedded admin panel, display/loading/frame overlays
 web/site/static/     shared store/SSE client, admin script and stylesheet
 ```
 
@@ -552,7 +629,10 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
   `new Function` — dynamic DOM is built with `createElement`, `textContent` and
   attributes only;
 - every `$('id')` lookup in `admin.js` must match an `id` present in `index.html`;
-- overlay pages stay under a 40 KB JavaScript budget each (inline + referenced scripts).
+- overlay pages stay under a 40 KB JavaScript budget each (inline + referenced scripts;
+  the frame renderer has a 64 KB budget), with self-hosted fonts only;
+- `frame.html` keeps the game window transparent (no opaque backdrop) and displays
+  `max(1, gameNo)` on the game plate.
 
 ---
 
@@ -563,8 +643,17 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
 - **Forgot the admin token / token changed** — set a new `ADMIN_TOKEN` and restart; old
   session cookies become invalid and you will be asked to log in again at `/login`.
 - **OBS overlay does not update** — confirm the browser source URL points at this server
-  and that `/display` or `/loading` loads in a normal browser on the same machine; check
-  the connection pill in the admin top bar (it shows `LIVE` when the SSE stream is up).
+  and that `/display`, `/loading` or `/frame` loads in a normal browser on the same
+  machine; check the connection pill in the admin top bar (it shows `LIVE` when the SSE
+  stream is up). The frame overlay re-fetches `/api/frame` on reconnect and keeps the last
+  good frame on screen meanwhile.
+- **`/frame` shows a dark background instead of the game** — make sure the OBS Browser
+  Source uses a transparent background (no custom CSS) and points at `/frame`; in a normal
+  browser the area around the frame is simply white/transparent. If a dark grid is shown,
+  turn off the frame test pattern in the admin panel.
+- **Next Game is disabled or returns 409** — the series is decided (`SERIES_DECIDED`,
+  either team has reached the wins needed) or the last possible game was sent with no
+  result (`GAME_LIMIT_REACHED`). Use Reset Series to start a new series.
 - **Overlay images look shifted** — portraits use `object-position`; adjust the X/Y crop
   sliders in the hero editor. Missing images intentionally show initials rather than
   fetching anything from the internet.

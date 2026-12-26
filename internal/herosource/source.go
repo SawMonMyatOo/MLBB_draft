@@ -661,8 +661,7 @@ func fandomHeroFromCells(cells [][]string) (RemoteHero, bool) {
 	for _, cell := range cells {
 		lower := strings.ToLower(cell[1])
 		if strings.Contains(lower, "icon") || strings.Contains(lower, "mw:file") {
-			if m := fandomImgRE.FindStringSubmatch(cell[1]); m != nil {
-				icon = m[1]
+			if icon = fandomHeroImage(cell[1]); icon != "" {
 				break
 			}
 		}
@@ -685,16 +684,51 @@ func fandomHeroFromCells(cells [][]string) (RemoteHero, bool) {
 		Roles: dedupeStrings(roles), Lanes: SortLanes(dedupeStrings(lanes)),
 	}
 	if icon != "" {
-		u := icon
-		if strings.HasPrefix(u, "//") {
-			u = "https:" + u
-		}
-		// Request a larger thumbnail than the 50 px table icon.
-		u = strings.Replace(u, "scale-to-width-down/50", "scale-to-width-down/256", 1)
-		h.AvatarURL = u
-		h.PortraitURL = u
+		h.AvatarURL = icon
+		h.PortraitURL = icon
 	}
 	return h, true
+}
+
+// fandomLazySRCRE matches Fandom's lazy-loading placeholders: the real file
+// URL lives in data-src while src holds a tiny transparent data: GIF.
+var fandomLazySRCRE = regexp.MustCompile(`(?is)\bdata-src="([^"]+)"`)
+
+// fandomDataSrcRE is the src attribute of an <img> regardless of attribute
+// order (data-src comes after src in Fandom's rendered table).
+var fandomDataSrcRE = regexp.MustCompile(`(?is)<img\b[^>]*?\bsrc="([^"]+)"[^>]*>`)
+
+// fandomHeroImage returns the real image URL of a hero cell. Fandom renders
+// most table icons as lazy-loaded images whose src is a data: placeholder and
+// whose data-src holds the actual file, so src is only used when it is a real
+// URL. Lazy rows are requested at 256 px instead of the 50 px table icon.
+func fandomHeroImage(cell string) string {
+	u := ""
+	for _, tag := range strings.Split(cell, "<img")[1:] {
+		if m := fandomLazySRCRE.FindStringSubmatch(tag); m != nil {
+			u = m[1]
+		} else if m := fandomDataSrcRE.FindStringSubmatch("<img" + tag); m != nil {
+			u = m[1]
+		}
+		if u == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(u)), "data:") {
+			u = ""
+			continue
+		}
+		break
+	}
+	if u == "" {
+		return ""
+	}
+	u = strings.ReplaceAll(u, "&amp;", "&")
+	if strings.HasPrefix(u, "//") {
+		u = "https:" + u
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return ""
+	}
+	// Request a larger thumbnail than the 50 px table icon.
+	u = strings.Replace(u, "scale-to-width-down/50", "scale-to-width-down/256", 1)
+	return u
 }
 
 // fandomPlain strips tags and collapses whitespace in one table cell.

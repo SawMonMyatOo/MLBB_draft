@@ -29,6 +29,7 @@
     <div class="topbar-right">
       <button class="heroes-badge" id="heroesBadge" type="button" hidden>0 new heroes available</button>
       <span class="conn-pill off" id="connPill"><span class="dot"></span><span id="connText">CONNECTING</span></span>
+      <a class="top-link" href="/frame" target="_blank" rel="noopener">Frame ↗</a>
       <a class="top-link" href="/display" target="_blank" rel="noopener">Display ↗</a>
       <a class="top-link" href="/loading" target="_blank" rel="noopener">Loading ↗</a>
       <button class="top-link as-btn" id="btnLogout" type="button">Log out</button>
@@ -104,15 +105,19 @@
               <button class="btn btn-ghost" id="btnSkipTurn" type="button">⏭ Skip Turn</button>
               <button class="btn btn-ghost" id="btnUndo" type="button">↩ Undo</button>
               <button class="btn btn-danger" id="btnReset" type="button">↺ Reset Draft</button>
+              <button class="btn btn-ghost" id="btnResetSeries" type="button">↺ Reset Series</button>
               <button class="btn btn-gold" id="btnSwapSides" type="button">⇄ Swap Sides</button>
               <button class="btn btn-ghost" id="btnNextGame" type="button">▶ Next Game</button>
             </div>
             <p class="hint swap-hint" id="swapSidesHint" hidden>Reset the draft first — sides can only swap while the draft
               is idle.</p>
+            <p class="hint swap-hint" id="nextGameHint" hidden></p>
             <p class="hint">Start arms the draft at the opening turn (or preparation countdown) in a paused state; press
               Resume to launch the countdown. A turn with several bans or picks shares one countdown. Skip Slot skips
-              only the current slot; Skip Turn skips every remaining slot in the turn. Reset clears picks, bans and
-              history but keeps teams, order and settings.</p>
+              only the current slot; Skip Turn skips every remaining slot in the turn. Reset Draft clears picks, bans
+              and history, keeps teams, order and settings and sets Game No to 0 (the frame shows GAME 1). Reset Series
+              also clears both scores; Next Game scores the winner, advances Game No and is locked once the series is
+              decided.</p>
           </div>
 
           <div class="card">
@@ -510,7 +515,14 @@
               <span class="lbl">Date <em>optional</em></span>
               <input class="inp" id="tourDate" type="date">
             </label>
+            <label class="field">
+              <span class="lbl">Game No <em>automatic</em></span>
+              <input class="inp mono" id="tourGameNo" type="text" readonly aria-readonly="true" tabindex="-1">
+            </label>
           </div>
+          <p class="hint">Game No is driven by the draft panel and cannot be typed: Reset sets it to 0 (the frame
+            shows GAME 1), Next Game advances it and it never goes past the Best Of. Best Of cannot be lowered below
+            the current Game No.</p>
           <div class="form-actions">
             <button class="btn btn-gold" id="btnSaveTournament" type="button" disabled>Save Tournament Info</button>
             <button class="btn btn-ghost" id="btnResetTournament" type="button" disabled>Reset</button>
@@ -649,6 +661,14 @@
               <input class="inp mono" id="loadingUrl" type="text" readonly aria-label="Loading screen URL">
               <button class="btn btn-ghost btn-sm" id="btnCopyLoading" type="button">Copy</button>
               <a class="btn btn-gold btn-sm" id="btnOpenLoading" href="/loading" target="_blank" rel="noopener">Open ↗</a>
+            </div>
+          </div>
+          <div class="url-row">
+            <div class="url-label">Broadcast frame overlay (OBS)</div>
+            <div class="url-input-row">
+              <input class="inp mono" id="frameUrl" type="text" readonly aria-label="Frame overlay URL">
+              <button class="btn btn-ghost btn-sm" id="btnCopyFrame" type="button">Copy</button>
+              <a class="btn btn-gold btn-sm" id="btnOpenFrame" href="/frame" target="_blank" rel="noopener">Open ↗</a>
             </div>
           </div>
         </div>
@@ -965,7 +985,8 @@
             <button class="seg-btn" type="button" data-winner="none">No result</button>
           </div>
           <label class="check"><input id="optSwapSides" type="checkbox" checked><span>Swap sides</span></label>
-          <label class="check"><input id="optIncrementGame" type="checkbox" checked><span>Increment game number</span></label>
+          <p class="hint">Game No is automatic: it advances with Next Game and never passes the Best Of. A result that
+            reaches the wins needed ends the series and locks Next Game.</p>
         </div>
       </div>
       <div class="modal-foot">

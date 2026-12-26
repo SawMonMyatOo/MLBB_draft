@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -33,7 +34,14 @@ const (
 	KindHeroPortrait Kind = "hero-portrait" // 640 px wide, <= 90 KB
 	KindTeamLogo     Kind = "team-logo"     // 512 px long side, <= 40 KB, alpha kept
 	KindPlayerPhoto  Kind = "player-photo"  // 540x960, <= 130 KB, alpha kept
+	KindPlayerHead   Kind = "player-head"   // 256x256 head crop, <= 20 KB, WebP
 	KindSpellIcon    Kind = "spell-icon"    // 128x128, <= 12 KB
+
+	// Broadcast-frame media kinds (Media Library).
+	KindBrandLogo   Kind = "brand-logo"   // <= 1024 long side, alpha kept, lossless WebP if <= 1.5x lossy else lossy >= 90
+	KindFrameArt    Kind = "frame-art"    // 1920x1080 full frame PNG: lossless WebP <= 500 KB, else PNG-8
+	KindCasterPhoto Kind = "caster-photo" // <= 512 px, <= 80 KB, alpha kept
+	KindSponsorLogo Kind = "sponsor-logo" // <= 512 px, <= 60 KB, alpha kept
 )
 
 // Limit is one row of the output table.
@@ -56,7 +64,13 @@ var Limits = map[Kind]Limit{
 	KindHeroPortrait: {MaxW: 640, WidthOnly: true, TargetBytes: 90 << 10},
 	KindTeamLogo:     {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 40 << 10},
 	KindPlayerPhoto:  {MaxW: 540, MaxH: 960, KeepAlpha: true, TargetBytes: 130 << 10},
+	KindPlayerHead:   {MaxW: 256, MaxH: 256, TargetBytes: 20 << 10},
 	KindSpellIcon:    {MaxW: 128, MaxH: 128, TargetBytes: 12 << 10},
+
+	KindBrandLogo:   {MaxW: 1024, MaxH: 1024, KeepAlpha: true, TargetBytes: 150 << 10},
+	KindFrameArt:    {MaxW: 1920, MaxH: 1080, KeepAlpha: true, TargetBytes: 500 << 10},
+	KindCasterPhoto: {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 80 << 10},
+	KindSponsorLogo: {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 60 << 10},
 }
 
 // Quality ladder: start at 80, step down by 5 to a floor of 60, then shrink
@@ -109,14 +123,82 @@ func Optimize(src []byte, kind Kind) (Result, error) {
 		// encoders produce smaller files.
 		clearHiddenRGB(base)
 	}
-	res := encodeImage(base, lim, ActiveEncoder())
+	res := encodeImage(base, kind, lim, ActiveEncoder())
 	res.SourceBytes = len(src)
 	return res, nil
 }
 
+// OptimizePlayerHead crops a photo around the desired head focus (fx/fy in
+// 0..1) and produces an exact 256x256 WebP within the 20 KB budget.
+func OptimizePlayerHead(src []byte, fx, fy float64) (Result, error) {
+	img, format, err := decodeImage(bytes.NewReader(src))
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	switch format {
+	case "png", "jpeg", "gif", "webp":
+	default:
+		return Result{}, fmt.Errorf("%w: %s", ErrUnsupported, format)
+	}
+	base := toRGBA(img)
+	if hasAlpha(base) {
+		clearHiddenRGB(base)
+	}
+	head := resizeExact(cropHead(base, fx, fy), 256, 256)
+	res := encodePlayerHead(head, Limits[KindPlayerHead], ActiveEncoder())
+	res.SourceBytes = len(src)
+	return res, nil
+}
+
+func cropHead(img *image.RGBA, fx, fy float64) *image.RGBA {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return img
+	}
+	if !finFloat(fx) { fx = 0.5 }
+	if !finFloat(fy) { fy = 0.25 }
+	fx = clampFloat(fx, 0, 1)
+	fy = clampFloat(fy, 0, 1)
+	side := minInt(w, h)
+	x0 := int(clampFloat(fx*float64(w)-float64(side)/2, 0, float64(w-side)))
+	y0 := int(clampFloat(fy*float64(h)-float64(side)/2, 0, float64(h-side)))
+	if side == w && side == h {
+		return img
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, side, side))
+	srcRect := image.Rect(b.Min.X+x0, b.Min.Y+y0, b.Min.X+x0+side, b.Min.Y+y0+side)
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, srcRect, xdraw.Src, nil)
+	return dst
+}
+
+func resizeExact(img *image.RGBA, w, h int) *image.RGBA {
+	if img.Bounds().Dx() == w && img.Bounds().Dy() == h {
+		return img
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Src, nil)
+	return dst
+}
+
+func finFloat(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo { return lo }
+	if v > hi { return hi }
+	return v
+}
+
 // encodeImage is the deterministic core shared by Optimize and the
 // "already optimized?" check.
-func encodeImage(base *image.RGBA, lim Limit, enc *encoder) Result {
+func encodeImage(base *image.RGBA, kind Kind, lim Limit, enc *encoder) Result {
+	switch kind {
+	case KindPlayerHead:
+		return encodePlayerHead(resizeExact(cropHead(base, 0.5, 0.25), 256, 256), lim, enc)
+	case KindBrandLogo:
+		return encodeBrandLogo(resizeToLimit(base, lim), lim, enc)
+	case KindFrameArt:
+		return encodeFrameArt(resizeToLimit(base, lim), lim, enc)
+	}
 	resized := resizeToLimit(base, lim)
 	alpha := lim.KeepAlpha || !isOpaque(resized)
 	res, err := compress(resized, alpha, enc, lim.TargetBytes)
@@ -124,6 +206,137 @@ func encodeImage(base *image.RGBA, lim Limit, enc *encoder) Result {
 		return Result{}
 	}
 	return res
+}
+
+// encodePlayerHead always keeps the exact 256x256 head crop and walks the
+// WebP quality ladder until the 20 KB budget is met. No downscaling: a 256x256
+// head must stay 256x256 for crisp OBS overlay cutouts.
+func encodePlayerHead(img *image.RGBA, lim Limit, enc *encoder) Result {
+	target := enc
+	if enc.webp != nil {
+		cp := *enc
+		cp.encode = enc.webp
+		cp.name = enc.webpName
+		target = &cp
+	}
+	alpha := lim.KeepAlpha || !isOpaque(img)
+	var best Result
+	for q := 82; q >= 30; q -= 6 {
+		out, err := target.encode(img, alpha, q)
+		if err != nil {
+			return Result{}
+		}
+		res := Result{
+			Bytes: out.data, Ext: out.ext, MIME: out.mime,
+			Width: img.Bounds().Dx(), Height: img.Bounds().Dy(),
+			Quality: q, Encoder: target.name,
+		}
+		if best.Bytes == nil || len(res.Bytes) < len(best.Bytes) {
+			best = res
+		}
+		if len(res.Bytes) <= lim.TargetBytes {
+			return res
+		}
+	}
+	return best
+}
+
+// encodeBrandLogo keeps alpha and picks lossless WebP when it is within 1.5x
+// of the high-quality lossy encoding; otherwise it uses lossy at quality >= 90.
+// The dimensions shrink 10% per round only when the budget is still exceeded.
+func encodeBrandLogo(img *image.RGBA, lim Limit, enc *encoder) Result {
+	cur := img
+	scale := 1.0
+	var best Result
+	have := false
+	for round := 0; round < 8; round++ {
+		lossy, err := encodeLossyHQ(cur, enc, 92)
+		if err != nil {
+			return Result{}
+		}
+		cand := lossy
+		if ll, ok := encodeLossless(cur, enc); ok && len(ll.data) <= (len(lossy.data)*3)/2 {
+			cand = ll
+		}
+		if !have || len(cand.data) < len(best.Bytes) {
+			best = Result{
+				Bytes: cand.data, Ext: cand.ext, MIME: cand.mime,
+				Width: cur.Bounds().Dx(), Height: cur.Bounds().Dy(), Quality: cand.quality, Encoder: enc.name,
+			}
+			have = true
+		}
+		if len(best.Bytes) <= lim.TargetBytes || cur.Bounds().Dx() <= 32 || cur.Bounds().Dy() <= 32 {
+			break
+		}
+		scale *= shrinkStep
+		cur = scaleImage(img, scale)
+	}
+	return best
+}
+
+// encodeFrameArt produces full-frame art: lossless WebP when libwebp is
+// available and the result fits 500 KB, otherwise PNG-8 quantization (the
+// sharp fallback for gradients and edges when no lossless WebP fits).
+func encodeFrameArt(img *image.RGBA, lim Limit, enc *encoder) Result {
+	if enc.lossless != nil {
+		if ll, ok := encodeLossless(img, enc); ok && len(ll.data) <= lim.TargetBytes && ll.ext == ".webp" {
+			return Result{Bytes: ll.data, Ext: ll.ext, MIME: ll.mime, Width: img.Bounds().Dx(), Height: img.Bounds().Dy(), Quality: 100, Encoder: enc.name}
+		}
+	}
+	// PNG-8 ladder: 256, 128, 64, 32, 16 colours; keep the smallest attempt.
+	sizes := []int{256, 128, 64, 32, 16}
+	var best Result
+	for _, colors := range sizes {
+		pal := quantize(img, colors)
+		var buf bytes.Buffer
+		penc := png.Encoder{CompressionLevel: png.BestCompression}
+		if err := penc.Encode(&buf, pal); err != nil {
+			return Result{}
+		}
+		r := Result{
+			Bytes: buf.Bytes(), Ext: ".png", MIME: "image/png",
+			Width: img.Bounds().Dx(), Height: img.Bounds().Dy(), Quality: 0, Encoder: enc.name,
+		}
+		if best.Bytes == nil || len(r.Bytes) < len(best.Bytes) {
+			best = r
+		}
+		if len(r.Bytes) <= lim.TargetBytes {
+			return r
+		}
+	}
+	return best
+}
+
+func encodeLossyHQ(img *image.RGBA, enc *encoder, quality int) (encodedResult, error) {
+	out, err := enc.encode(img, true, quality)
+	if err != nil {
+		return encodedResult{}, err
+	}
+	return encodedResult{data: out.data, ext: out.ext, mime: out.mime, quality: quality}, nil
+}
+
+// encodeLossless returns a lossless encoding: lossless WebP when the encoder
+// supports it, otherwise full-colour (RGBA, never quantized) PNG.
+func encodeLossless(img *image.RGBA, enc *encoder) (encodedResult, bool) {
+	if enc.lossless != nil {
+		out, err := enc.lossless(img)
+		if err == nil {
+			return encodedResult{data: out.data, ext: out.ext, mime: out.mime, quality: 100}, true
+		}
+	}
+	var buf bytes.Buffer
+	penc := png.Encoder{CompressionLevel: png.BestCompression}
+	if err := penc.Encode(&buf, img); err != nil {
+		return encodedResult{}, false
+	}
+	return encodedResult{data: buf.Bytes(), ext: ".png", mime: "image/png", quality: 100}, true
+}
+
+type encodedResult struct {
+	data    []byte
+	ext     string
+	mime    string
+	quality int
 }
 
 // compress runs the size ladder: quality 80, then 75…60, then shrink the
@@ -202,7 +415,7 @@ func IsOptimizedResult(head []byte, kind Kind) bool {
 		return false
 	}
 	base := toRGBA(img)
-	res := encodeImage(base, lim, ActiveEncoder())
+	res := encodeImage(base, kind, lim, ActiveEncoder())
 	if res.Bytes == nil {
 		return false
 	}
@@ -274,9 +487,14 @@ type encoded struct {
 }
 
 // encoder is the strategy: cwebp when available, pure Go otherwise.
+// lossless is optional and non-nil only when the encoder can emit lossless
+// WebP (cwebp); the pure-Go fallback uses PNG for lossless candidates.
 type encoder struct {
-	name   string
-	encode func(img *image.RGBA, alpha bool, quality int) (encoded, error)
+	name      string
+	encode    func(img *image.RGBA, alpha bool, quality int) (encoded, error)
+	lossless  func(img *image.RGBA) (encoded, error)
+	webp      func(img *image.RGBA, alpha bool, quality int) (encoded, error)
+	webpName  string
 }
 
 var (
@@ -324,7 +542,8 @@ func ActiveEncoder() *encoder {
 		if path != "" {
 			probe := probeCWebP(path)
 			if probe {
-				cachedEnc = &encoder{name: "cwebp", encode: cwebpEncoder(path)}
+				enc := cwebpEncoder(path)
+				cachedEnc = &encoder{name: "cwebp", encode: enc, webp: enc, webpName: "cwebp", lossless: cwebpLosslessEncoder(path)}
 				cwebpKnown = true
 				cwebpPath = path
 				return cachedEnc
@@ -332,6 +551,11 @@ func ActiveEncoder() *encoder {
 		}
 		cwebpKnown = true
 		cwebpPath = ""
+	}
+	// Pillow's WebP encoder is used for player heads when cwebp is absent.
+	if py, ok := findPillowWebP(); ok {
+		cachedEnc = &encoder{name: "go-fallback", encode: goFallbackEncoder, webp: pythonWebPEncoder(py), webpName: "pillow-webp"}
+		return cachedEnc
 	}
 	cachedEnc = &encoder{name: "go-fallback", encode: goFallbackEncoder}
 	return cachedEnc
@@ -367,6 +591,59 @@ func probeCWebP(path string) bool {
 	return true
 }
 
+const pillowWebPScript = `import sys, io
+from PIL import Image
+w, h, q = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+alpha = sys.argv[4] == '1'
+im = Image.frombytes('RGBA', (w, h), sys.stdin.buffer.read())
+if not alpha:
+    im = im.convert('RGB')
+buf = io.BytesIO()
+im.save(buf, 'WEBP', quality=q, method=6)
+sys.stdout.buffer.write(buf.getvalue())
+`
+
+// findPillowWebP locates a Python interpreter with Pillow WebP support. It is
+// an optional encoder for player-head crops (cwebp is preferred).
+func findPillowWebP() (string, bool) {
+	candidates := []string{"python", "python3", "py"}
+	if runtime.GOOS == "windows" {
+		candidates = append([]string{`C:\python\pyvenv\Scripts\python.exe`}, candidates...)
+	}
+	for _, name := range candidates {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if err := exec.Command(path, "-c", "from PIL import features; raise SystemExit(0 if features.check('webp') else 1)").Run(); err == nil {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func pythonWebPEncoder(path string) func(*image.RGBA, bool, int) (encoded, error) {
+	return func(img *image.RGBA, alpha bool, quality int) (encoded, error) {
+		b := img.Bounds()
+		a := "0"
+		if alpha {
+			a = "1"
+		}
+		cmd := exec.Command(path, "-c", pillowWebPScript, strconv.Itoa(b.Dx()), strconv.Itoa(b.Dy()), strconv.Itoa(quality), a)
+		cmd.Stdin = bytes.NewReader(img.Pix)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return encoded{}, fmt.Errorf("pillow webp: %v: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		if stdout.Len() < 12 || string(stdout.Bytes()[:4]) != "RIFF" || string(stdout.Bytes()[8:12]) != "WEBP" {
+			return encoded{}, fmt.Errorf("pillow webp: invalid output")
+		}
+		return encoded{data: stdout.Bytes(), ext: ".webp", mime: "image/webp"}, nil
+	}
+}
+
 // cwebpEncoder shells out to libwebp: PNG in (so alpha survives), WebP out.
 func cwebpEncoder(path string) func(*image.RGBA, bool, int) (encoded, error) {
 	return func(img *image.RGBA, alpha bool, quality int) (encoded, error) {
@@ -396,6 +673,38 @@ func cwebpEncoder(path string) func(*image.RGBA, bool, int) (encoded, error) {
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
 			return encoded{}, fmt.Errorf("cwebp: %v: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			return encoded{}, err
+		}
+		return encoded{data: data, ext: ".webp", mime: "image/webp"}, nil
+	}
+}
+
+// cwebpLosslessEncoder writes lossless WebP (alpha preserved) through libwebp.
+func cwebpLosslessEncoder(path string) func(*image.RGBA) (encoded, error) {
+	return func(img *image.RGBA) (encoded, error) {
+		var pngBuf bytes.Buffer
+		if err := png.Encode(&pngBuf, img); err != nil {
+			return encoded{}, err
+		}
+		dir, err := os.MkdirTemp("", "cwebp-*")
+		if err != nil {
+			return encoded{}, err
+		}
+		defer os.RemoveAll(dir)
+		in := filepath.Join(dir, "in.png")
+		out := filepath.Join(dir, "out.webp")
+		if err := os.WriteFile(in, pngBuf.Bytes(), 0o600); err != nil {
+			return encoded{}, err
+		}
+		args := []string{"-quiet", "-lossless", "-z", "6", "-m", "6", "-mt", "-metadata", "none", "-alpha_q", "100", in, "-o", out}
+		cmd := exec.Command(path, args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return encoded{}, fmt.Errorf("cwebp lossless: %v: %s", err, strings.TrimSpace(stderr.String()))
 		}
 		data, err := os.ReadFile(out)
 		if err != nil {

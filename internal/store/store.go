@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 
@@ -123,6 +124,45 @@ func (s *Store) LoadSpells() ([]draft.Spell, error) {
 		sp = []draft.Spell{}
 	}
 	return sp, nil
+}
+
+// docNameRE restricts auxiliary documents (frame.json, media.json, …) to
+// plain lowercase names directly inside DATA_DIR.
+var docNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*\.json$`)
+
+// LoadDoc reads an auxiliary JSON document. found is false (with nil error)
+// when the file does not exist yet.
+func (s *Store) LoadDoc(name string, dst any) (found bool, err error) {
+	if !docNameRE.MatchString(name) {
+		return false, fmt.Errorf("invalid document name %q", name)
+	}
+	path := filepath.Join(s.dir, name)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := loadJSON(path, dst); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SaveDoc atomically writes an auxiliary JSON document.
+func (s *Store) SaveDoc(name string, v any) error {
+	if !docNameRE.MatchString(name) {
+		return fmt.Errorf("invalid document name %q", name)
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	err = writeFileAtomic(filepath.Join(s.dir, name), b, 0o644)
+	if err != nil {
+		s.setErr(err)
+	}
+	return err
 }
 
 func loadJSON(path string, dst any) error {

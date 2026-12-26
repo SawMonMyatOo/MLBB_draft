@@ -68,6 +68,7 @@ function Store(options) {
 options = options || {};
 this.url = options.url || '/api/events';
 this.state = null;
+this.frame = null;
 this.heroes = [];
 this.spells = [];
 this.connected = false;
@@ -259,6 +260,15 @@ if (payload && payload.heroesAvailable) {
 self.heroBadgeData = payload.heroesAvailable;
 self._emit('heroesAvailable', self.heroBadgeData);
 }
+});
+// Frame profile / caster / test-pattern live updates. Frame events carry no
+// SSE id (the revision lives inside the payload); overlays re-fetch
+// GET /api/frame on reconnect and compare rev themselves.
+listen('frame', function (ev) {
+var payload = parseJSON(ev.data);
+if (!payload || typeof payload !== 'object' || !payload.profile) return;
+self.frame = payload;
+self._emit('frame', payload);
 });
 };
 Store.prototype._applyState = function (st) {

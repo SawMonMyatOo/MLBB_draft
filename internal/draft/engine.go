@@ -82,6 +82,7 @@ func normalizeState(st State) State {
 	default:
 		st.Draft.Status = StatusIdle
 	}
+	migrateTournament(&st.Tournament)
 	ex := ExpandTurns(st.Sequence)
 	if st.Draft.Status == StatusIdle {
 		st.Draft.Step = -1
@@ -243,6 +244,10 @@ func (e *Engine) Reset() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.resetLocked()
+	// Reset Draft also returns the automatic game number to 0; the frame
+	// plate keeps showing GAME 1 until the next Next Game advances it.
+	e.st.Tournament.SetGameNumber(0)
+	e.st.Tournament.Match = syncGameLabel(e.st.Tournament.Match, 1)
 	e.bumpLocked()
 	return nil
 }
@@ -723,8 +728,24 @@ func (e *Engine) SetTournament(t Tournament) error {
 	if t.BestOf == 0 {
 		t.BestOf = 5
 	}
-	if t.BestOf != 1 && t.BestOf != 3 && t.BestOf != 5 && t.BestOf != 7 {
+	if WinsNeeded(t.BestOf) == 0 {
+		// The tournament form keeps its historical error code (400
+		// INVALID_SETTINGS); PATCH /api/series uses ErrInvalidBestOf.
 		return fmt.Errorf("%w: bestOf %d", ErrInvalidSettings, t.BestOf)
+	}
+	if t.GameNo < 0 {
+		return fmt.Errorf("%w: gameNo %d", ErrInvalidGameNo, t.GameNo)
+	}
+	if t.GameNo > 999 {
+		return fmt.Errorf("%w: gameNo %d", ErrInvalidGameNo, t.GameNo)
+	}
+	if t.GameNo > t.BestOf {
+		return fmt.Errorf("%w: gameNo %d exceeds best of %d", ErrInvalidGameNo, t.GameNo, t.BestOf)
+	}
+	t.gameNoSet = true
+	wins := WinsNeeded(t.BestOf)
+	if e.st.Blue.Score > wins || e.st.Red.Score > wins {
+		return fmt.Errorf("%w: current score exceeds best of %d", ErrScoreExceedsBO, t.BestOf)
 	}
 	e.st.Tournament = t
 	e.bumpLocked()
@@ -740,6 +761,9 @@ func (e *Engine) UpdateTeam(side, name, code string, score int) error {
 	}
 	if score < 0 {
 		score = 0
+	}
+	if wins := WinsNeeded(e.st.Tournament.BestOf); score > wins {
+		score = wins
 	}
 	t.Name = strings.TrimSpace(name)
 	t.Code = truncateRunes(strings.TrimSpace(code), 4)
@@ -761,6 +785,9 @@ func (e *Engine) UpdatePlayer(side string, i int, p Player) error {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Role = strings.TrimSpace(p.Role)
 	p.Img = t.Players[i].Img
+	p.HeadImg = t.Players[i].HeadImg
+	p.HeadFx = t.Players[i].HeadFx
+	p.HeadFy = t.Players[i].HeadFy
 	t.Players[i] = p
 	e.bumpLocked()
 	return nil
@@ -789,6 +816,34 @@ func (e *Engine) SetPlayerPhoto(side string, i int, url string) error {
 		return fmt.Errorf("%w: player %d", ErrInvalidIndex, i)
 	}
 	t.Players[i].Img = url
+	e.bumpLocked()
+	return nil
+}
+
+// SetPlayerHead installs the 256x256 WebP head cutout and the focus point
+// used to produce it. An empty url clears it so the overlay falls back to the
+// silhouette.
+func (e *Engine) SetPlayerHead(side string, i int, url string, fx, fy float64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.teamLocked(side)
+	if t == nil {
+		return fmt.Errorf("%w: side %q", ErrInvalidStep, side)
+	}
+	if i < 0 || i >= 5 {
+		return fmt.Errorf("%w: player %d", ErrInvalidIndex, i)
+	}
+	t.Players[i].HeadImg = url
+	if url == "" {
+		t.Players[i].HeadFx, t.Players[i].HeadFy = 0, 0
+	} else {
+		if fx >= 0 && fx <= 1 {
+			t.Players[i].HeadFx = fx
+		}
+		if fy >= 0 && fy <= 1 {
+			t.Players[i].HeadFy = fy
+		}
+	}
 	e.bumpLocked()
 	return nil
 }
@@ -845,25 +900,64 @@ func (e *Engine) SwapSidesUndo(blue, red Team) error {
 func (e *Engine) NextGame(winner string, swap bool, increment bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	t := &e.st.Tournament
+	wins := WinsNeeded(t.BestOf)
+	if wins == 0 {
+		wins = WinsNeeded(5)
+	}
+	// Once a team has reached the wins needed the series is decided and no
+	// further game can be started.
+	if e.st.Blue.Score >= wins || e.st.Red.Score >= wins {
+		return fmt.Errorf("%w: %d-%d in a best of %d", ErrSeriesDecided, e.st.Blue.Score, e.st.Red.Score, t.BestOf)
+	}
 	switch winner {
-	case SideBlue, SideRed:
-		if winner == SideBlue {
-			e.st.Blue.Score++
-		} else {
-			e.st.Red.Score++
-		}
-	case "", "none", "noresult", "draw":
-		// No result: no score change.
+	case SideBlue, SideRed, "", "none", "noresult", "draw":
 	default:
 		return fmt.Errorf("%w: winner %q", ErrInvalidStep, winner)
 	}
-	// Next Game is always allowed: the draft is reset as part of the same
-	// mutation, so no locks survive it.
+	// A result that reaches winsNeeded ends the series. Otherwise the draft
+	// panel moves on to the next game, which may never go past Best-Of.
+	addBlue, addRed := 0, 0
+	if winner == SideBlue && e.st.Blue.Score < wins {
+		addBlue = 1
+	}
+	if winner == SideRed && e.st.Red.Score < wins {
+		addRed = 1
+	}
+	decided := e.st.Blue.Score+addBlue >= wins || e.st.Red.Score+addRed >= wins
+	cur := t.GameNumber()
+	plateCur := cur
+	if plateCur < 1 {
+		plateCur = 1
+	}
+	next := cur
+	if increment {
+		if decided {
+			// The series ends with the game just played: keep the plate on
+			// that game instead of showing a phantom next game. Reset (0)
+			// becomes the explicit game 1.
+			if cur < 1 {
+				next = 1
+			}
+		} else {
+			next = plateCur + 1
+			if next > t.BestOf {
+				return fmt.Errorf("%w: game %d of best of %d", ErrGameLimit, plateCur, t.BestOf)
+			}
+		}
+	}
+	e.st.Blue.Score += addBlue
+	e.st.Red.Score += addRed
 	if swap {
 		e.st.Blue, e.st.Red = cloneTeam(e.st.Red), cloneTeam(e.st.Blue)
 	}
 	if increment {
-		e.st.Tournament.Match = IncrementGameLabel(e.st.Tournament.Match)
+		// GameNo is automatic: Reset sets 0 (the frame still shows GAME 1),
+		// every Next Game that starts another game advances the plate by one
+		// (0 and 1 both mean game 1 on stage), the deciding game leaves the
+		// plate on the game just played and GameNo never exceeds BestOf.
+		t.SetGameNumber(next)
+		t.Match = syncGameLabel(t.Match, t.DisplayGameNumber())
 	}
 	e.resetLocked()
 	e.bumpLocked()

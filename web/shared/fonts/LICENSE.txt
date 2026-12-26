@@ -5,6 +5,19 @@ Chakra Petch (weights 500, 600, 700; Latin and Thai subsets)
 -------------------------------------------------------------
 Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-LightItalic.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-Regular.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-Italic.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-Medium.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-MediumItalic.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-SemiBold.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-SemiBoldItalic.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-Bold.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git) ChakraPetch-BoldItalic.ttf: Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
 
+Oxanium (weights 700, 800; Latin subset)
+----------------------------------------
+Copyright 2019 The Oxanium Project Authors (https://github.com/sevmeyer/oxanium)
+
+Noto Sans Myanmar (weights 400, 700; Myanmar subset)
+----------------------------------------------------
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/myanmar)
+
+Oxanium and Noto Sans Myanmar are licensed under the SIL Open Font License,
+Version 1.1, the same license as Chakra Petch below.
+
+Chakra Petch, Oxanium and Noto Sans Myanmar license
+---------------------------------------------------
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL

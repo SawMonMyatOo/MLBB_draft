@@ -474,6 +474,152 @@ func (s *Server) handlePlayerPhotoDelete(w http.ResponseWriter, r *http.Request)
 	s.runCommand(w, func(e *draft.Engine) error { return e.SetPlayerPhoto(side, i, "") })
 }
 
+// parseHeadFocus reads optional fx/fy form or JSON values in 0..1.
+func parseHeadFocus(vals map[string]string, defX, defY float64) (float64, float64, bool) {
+	fx, fy := defX, defY
+	for k, dst := range map[string]*float64{"fx": &fx, "fy": &fy} {
+		raw, ok := vals[k]
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || v < 0 || v > 1 {
+			return 0, 0, false
+		}
+		*dst = v
+	}
+	return fx, fy, true
+}
+
+// handlePlayerHead implements POST /api/teams/{side}/players/{i}/head.
+// Multipart "file" (or fromPhoto=1 to crop the existing photo) produces an
+// exact 256x256 WebP head cutout <= 20 KB.
+func (s *Server) handlePlayerHead(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	if !validSide(side) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "unknown team side")
+		return
+	}
+	i, ok := parsePlayerIndex(r.PathValue("i"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "INVALID_INDEX", "player index must be 0..4")
+		return
+	}
+	f, ok := s.parseMultipart(w, r)
+	if !ok {
+		return
+	}
+	fx, fy, ok := parseHeadFocus(f.values, 0.5, 0.25)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "fx/fy must be 0..1")
+		return
+	}
+	src := f.file
+	if !f.hasFile {
+		st := s.svc.Read()
+		photo := ""
+		if side == draft.SideBlue {
+			photo = st.Blue.Players[i].Img
+		} else {
+			photo = st.Red.Players[i].Img
+		}
+		b, err := s.svc.PhotoBytes(photo)
+		if err != nil {
+			writeServiceError(w, err, s.log)
+			return
+		}
+		src = b
+	}
+	url, err := s.svc.SavePlayerHead(src, fx, fy)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	s.runCommand(w, func(e *draft.Engine) error { return e.SetPlayerHead(side, i, url, fx, fy) })
+}
+
+// handlePlayerHeadPatch implements PATCH /api/teams/{side}/players/{i}/head
+// for re-cropping the existing photo or clearing the head (clear=true).
+func (s *Server) handlePlayerHeadPatch(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	if !validSide(side) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "unknown team side")
+		return
+	}
+	i, ok := parsePlayerIndex(r.PathValue("i"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "INVALID_INDEX", "player index must be 0..4")
+		return
+	}
+	var req struct {
+		FX    *float64 `json:"fx"`
+		FY    *float64 `json:"fy"`
+		Clear bool     `json:"clear"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Clear {
+		s.runCommand(w, func(e *draft.Engine) error { return e.SetPlayerHead(side, i, "", 0, 0) })
+		return
+	}
+	st := s.svc.Read()
+	p := st.Blue.Players[i]
+	if side == draft.SideRed {
+		p = st.Red.Players[i]
+	}
+	photo := p.Img
+	if photo == "" {
+		photo = p.HeadImg
+	}
+	b, err := s.svc.PhotoBytes(photo)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	fx, fy := p.HeadFx, p.HeadFy
+	if fx == 0 {
+		fx = 0.5
+	}
+	if fy == 0 {
+		fy = 0.25
+	}
+	if req.FX != nil {
+		if *req.FX < 0 || *req.FX > 1 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "fx must be 0..1")
+			return
+		}
+		fx = *req.FX
+	}
+	if req.FY != nil {
+		if *req.FY < 0 || *req.FY > 1 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "fy must be 0..1")
+			return
+		}
+		fy = *req.FY
+	}
+	url, err := s.svc.SavePlayerHead(b, fx, fy)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	s.runCommand(w, func(e *draft.Engine) error { return e.SetPlayerHead(side, i, url, fx, fy) })
+}
+
+func (s *Server) handlePlayerHeadDelete(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	if !validSide(side) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "unknown team side")
+		return
+	}
+	i, ok := parsePlayerIndex(r.PathValue("i"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "INVALID_INDEX", "player index must be 0..4")
+		return
+	}
+	s.runCommand(w, func(e *draft.Engine) error { return e.SetPlayerHead(side, i, "", 0, 0) })
+}
+
 // --- Heroes ---
 
 type heroJSON struct {

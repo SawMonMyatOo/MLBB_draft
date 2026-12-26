@@ -196,11 +196,19 @@ func compareHero(h draft.Hero, r RemoteHero) []FieldChange {
 	}
 	// Images: prefer the portrait for the portrait slot and the icon for the
 	// avatar slot. Comparing URLs is enough for a diff.
-	if h.Avatar != "" && r.AvatarURL != "" && h.Avatar != mediaURL(r.AvatarURL) && isRemoteURL(h.Avatar) {
-		out = append(out, FieldChange{Field: "avatar", From: h.Avatar, To: r.AvatarURL, Edited: h.IsEdited("avatar") || h.IsEdited("img")})
+	if r.AvatarURL != "" {
+		if needsImageFetch(h.Avatar) {
+			out = append(out, FieldChange{Field: "avatar", From: h.Avatar, To: r.AvatarURL, Edited: h.IsEdited("avatar") || h.IsEdited("img")})
+		} else if isRemoteURL(h.Avatar) && h.Avatar != mediaURL(r.AvatarURL) {
+			out = append(out, FieldChange{Field: "avatar", From: h.Avatar, To: r.AvatarURL, Edited: h.IsEdited("avatar") || h.IsEdited("img")})
+		}
 	}
-	if h.Portrait != "" && r.PortraitURL != "" && h.Portrait != mediaURL(r.PortraitURL) && isRemoteURL(h.Portrait) {
-		out = append(out, FieldChange{Field: "portrait", From: h.Portrait, To: r.PortraitURL, Edited: h.IsEdited("portrait") || h.IsEdited("img")})
+	if r.PortraitURL != "" {
+		if needsImageFetch(h.Portrait) {
+			out = append(out, FieldChange{Field: "portrait", From: h.Portrait, To: r.PortraitURL, Edited: h.IsEdited("portrait") || h.IsEdited("img")})
+		} else if isRemoteURL(h.Portrait) && h.Portrait != mediaURL(r.PortraitURL) {
+			out = append(out, FieldChange{Field: "portrait", From: h.Portrait, To: r.PortraitURL, Edited: h.IsEdited("portrait") || h.IsEdited("img")})
+		}
 	}
 	return out
 }
@@ -210,6 +218,24 @@ func mediaURL(u string) string { return u }
 
 func isRemoteURL(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "//")
+}
+
+// needsImageFetch reports whether a hero image slot should be (re)downloaded.
+// Empty slots, remote URLs, and invalid placeholders (e.g. data: from an old
+// lazy-image parse) need fetching; locally stored /assets/ images do not.
+func needsImageFetch(local string) bool {
+	if local == "" {
+		return true
+	}
+	if isRemoteURL(local) {
+		return true
+	}
+	l := strings.ToLower(strings.TrimSpace(local))
+	if strings.HasPrefix(l, "data:") {
+		return true
+	}
+	// Anything that is not a local stored asset path is not displayable.
+	return !strings.HasPrefix(local, "/assets/")
 }
 
 func sameStrings(a, b []string) bool {
@@ -367,9 +393,13 @@ func Apply(diff Diff, heroes []draft.Hero, opts ImportOptions) ([]draft.Hero, Ap
 			h.Info = merged
 			changed = true
 		}
-		// Images.
+		// Images. Re-fetch when the local slot is empty or still points at a
+		// remote URL (e.g. a previous lazy-placeholder import stored no local
+		// asset), or when the resolved remote URL changed. Locally stored
+		// /assets/ images are kept unless the operator asked to overwrite edits.
 		if opts.FetchImages && opts.ResolveImageURL != nil {
-			if r.AvatarURL != "" && (set("avatar") || set("img")) {
+			needsAvatar := r.AvatarURL != "" && needsImageFetch(h.Avatar)
+			if needsAvatar && (set("avatar") || set("img")) {
 				if u, err := opts.ResolveImageURL(r.AvatarURL, "avatar"); err != nil {
 					warn("hero " + r.Name + ": avatar not imported: " + err.Error())
 				} else if u != "" && u != h.Avatar {
@@ -381,7 +411,8 @@ func Apply(diff Diff, heroes []draft.Hero, opts ImportOptions) ([]draft.Hero, Ap
 					res.ImagesStored++
 				}
 			}
-			if r.PortraitURL != "" && set("portrait") {
+			needsPortrait := r.PortraitURL != "" && needsImageFetch(h.Portrait)
+			if needsPortrait && set("portrait") {
 				if u, err := opts.ResolveImageURL(r.PortraitURL, "portrait"); err != nil {
 					warn("hero " + r.Name + ": portrait not imported: " + err.Error())
 				} else if u != "" && u != h.Portrait {

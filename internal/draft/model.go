@@ -114,6 +114,13 @@ type Player struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
 	Img  string `json:"img,omitempty"`
+	// HeadImg is the 256x256 WebP head cutout shown by the frame's playerHeads
+	// elements. Unlike Img (a full-body photo), it follows the player when
+	// sides are swapped or the next game starts.
+	HeadImg string `json:"headImg,omitempty"`
+	// HeadFx/HeadFy are the 0..1 focus point used to re-crop HeadImg from Img.
+	HeadFx float64 `json:"headFx,omitempty"`
+	HeadFy float64 `json:"headFy,omitempty"`
 	// Spell is only the pre-fill default used by the lock dialog. The spell a
 	// player actually took in a game lives on the pick's Lock record.
 	Spell string `json:"spell,omitempty"`
@@ -231,6 +238,36 @@ type Tournament struct {
 	Match  string `json:"match"`
 	BestOf int    `json:"bestOf"`
 	Date   string `json:"date,omitempty"`
+	// Season is the free-form season label shown in the frame ({season}).
+	Season string `json:"season"`
+	// GameNo is the authoritative game number ("GAME 2" plates, {game}).
+	// 0 means reset / before the first game; the frame plate still shows
+	// GAME 1 then. States from before it existed are migrated from the Match
+	// label. gameNoSet distinguishes an explicit 0 from a missing legacy field.
+	GameNo    int  `json:"gameNo"`
+	gameNoSet bool `json:"-"`
+}
+
+// UnmarshalJSON records whether gameNo was present so a stored 0 (after a
+// reset) survives a reload while legacy states still migrate from the Match
+// label.
+func (t *Tournament) UnmarshalJSON(b []byte) error {
+	type alias Tournament
+	aux := struct {
+		*alias
+		GameNo *int `json:"gameNo"`
+	}{alias: (*alias)(t)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if aux.GameNo != nil {
+		t.GameNo = *aux.GameNo
+		t.gameNoSet = true
+	} else {
+		t.GameNo = 0
+		t.gameNoSet = false
+	}
+	return nil
 }
 
 type State struct {

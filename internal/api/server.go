@@ -23,6 +23,8 @@ import (
 
 	"mlbb-draft/internal/assets"
 	"mlbb-draft/internal/draft"
+	"mlbb-draft/internal/frame"
+	"mlbb-draft/internal/media"
 	"mlbb-draft/internal/sse"
 	"mlbb-draft/internal/store"
 )
@@ -129,6 +131,48 @@ func (s *Server) routes() {
 	m.HandleFunc("PATCH /api/draft/picks/{side}/{slot}", s.admin(s.cmdPatchPick))
 	m.HandleFunc("POST /api/draft/swap", s.admin(s.cmdSwap))
 
+	// Broadcast frame: profiles, working copy/publish, test pattern.
+	m.HandleFunc("GET /api/frame", s.handleFrame)
+	m.HandleFunc("GET /api/frame/working", s.admin(s.handleFrameWorking))
+	m.HandleFunc("GET /api/frame/profiles", s.handleFrameProfiles)
+	m.HandleFunc("POST /api/frame/profiles", s.admin(s.handleFrameProfileCreate))
+	m.HandleFunc("GET /api/frame/profiles/{id}", s.handleFrameProfileGet)
+	m.HandleFunc("PUT /api/frame/profiles/{id}", s.admin(s.handleFrameProfilePut))
+	m.HandleFunc("PATCH /api/frame/profiles/{id}", s.admin(s.handleFrameProfilePatch))
+	m.HandleFunc("DELETE /api/frame/profiles/{id}", s.admin(s.handleFrameProfileDelete))
+	m.HandleFunc("POST /api/frame/profiles/{id}/activate", s.admin(s.handleFrameActivate))
+	m.HandleFunc("POST /api/frame/profiles/{id}/duplicate", s.admin(s.handleFrameDuplicate))
+	m.HandleFunc("GET /api/frame/profiles/{id}/export", s.handleFrameExport)
+	m.HandleFunc("POST /api/frame/import", s.admin(s.handleFrameImport))
+	m.HandleFunc("PUT /api/frame/working", s.admin(s.handleFramePutWorking))
+	m.HandleFunc("POST /api/frame/publish", s.admin(s.handleFramePublish))
+	m.HandleFunc("POST /api/frame/testpattern", s.admin(s.handleFrameTestPattern))
+
+	// Series control (scores, game number, best-of).
+	m.HandleFunc("POST /api/series/score", s.admin(s.handleSeriesScore))
+	m.HandleFunc("PATCH /api/series", s.admin(s.handleSeriesPatch))
+	m.HandleFunc("POST /api/series/reset", s.admin(s.handleSeriesReset))
+
+	// Casters.
+	m.HandleFunc("GET /api/casters", s.handleCasters)
+	m.HandleFunc("POST /api/casters", s.admin(s.handleCasterCreate))
+	m.HandleFunc("PATCH /api/casters/settings", s.admin(s.handleCasterSettings))
+	m.HandleFunc("POST /api/casters/show", s.admin(s.handleCastersShow))
+	m.HandleFunc("POST /api/casters/hide", s.admin(s.handleCastersHide))
+	m.HandleFunc("PATCH /api/casters/{id}", s.admin(s.handleCasterPatch))
+	m.HandleFunc("DELETE /api/casters/{id}", s.admin(s.handleCasterDelete))
+
+	// Media Library.
+	m.HandleFunc("GET /api/media", s.handleMediaList)
+	m.HandleFunc("POST /api/media", s.admin(s.handleMediaUpload))
+	m.HandleFunc("POST /api/media/zip", s.admin(s.handleMediaZip))
+	m.HandleFunc("POST /api/media/folders", s.admin(s.handleMediaFolderCreate))
+	m.HandleFunc("PATCH /api/media/folders/{id}", s.admin(s.handleMediaFolderPatch))
+	m.HandleFunc("DELETE /api/media/folders/{id}", s.admin(s.handleMediaFolderDelete))
+	m.HandleFunc("GET /api/media/{id}/usage", s.handleMediaUsage)
+	m.HandleFunc("PATCH /api/media/{id}", s.admin(s.handleMediaPatch))
+	m.HandleFunc("DELETE /api/media/{id}", s.admin(s.handleMediaDelete))
+
 	m.HandleFunc("PUT /api/sequence", s.admin(s.handleSetSequence))
 	m.HandleFunc("POST /api/sequence/preset/{name}", s.admin(s.handlePreset))
 	m.HandleFunc("PATCH /api/settings", s.admin(s.handleSettings))
@@ -139,6 +183,9 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/teams/{side}/logo", s.admin(s.handleTeamLogoDelete))
 	m.HandleFunc("POST /api/teams/{side}/players/{i}/photo", s.admin(s.handlePlayerPhoto))
 	m.HandleFunc("DELETE /api/teams/{side}/players/{i}/photo", s.admin(s.handlePlayerPhotoDelete))
+	m.HandleFunc("POST /api/teams/{side}/players/{i}/head", s.admin(s.handlePlayerHead))
+	m.HandleFunc("PATCH /api/teams/{side}/players/{i}/head", s.admin(s.handlePlayerHeadPatch))
+	m.HandleFunc("DELETE /api/teams/{side}/players/{i}/head", s.admin(s.handlePlayerHeadDelete))
 
 	m.HandleFunc("POST /api/teams/swap-sides", s.admin(s.cmdSwapSides))
 	m.HandleFunc("POST /api/teams/swap-sides/undo", s.admin(s.cmdSwapSidesUndo))
@@ -165,10 +212,13 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /display.html", s.page("display.html"))
 	m.HandleFunc("GET /loading", s.page("loading.html"))
 	m.HandleFunc("GET /loading.html", s.page("loading.html"))
+	m.HandleFunc("GET /frame", s.page("frame.html"))
+	m.HandleFunc("GET /frame.html", s.page("frame.html"))
 	m.HandleFunc("GET /static/{path...}", s.handleStatic)
 	m.HandleFunc("GET /fonts/{path...}", s.handleFonts)
 	m.HandleFunc("GET /seed/{path...}", s.handleSeed)
 	m.HandleFunc("GET /assets/{path...}", s.handleAsset)
+	m.HandleFunc("GET /media/{path...}", s.handleMediaBlob)
 }
 
 // ServeHTTP adds panic recovery and access logging around the mux.
@@ -654,6 +704,15 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func writeServiceError(w http.ResponseWriter, err error, log *slog.Logger) {
+	var cover *frame.HUDCoverError
+	if errors.As(err, &cover) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": cover.Error(),
+			"code":  "FRAME_COVERS_HUD",
+			"details": cover.Violations,
+		})
+		return
+	}
 	status, code, msg := classifyError(err)
 	if status >= 500 && log != nil {
 		log.Error("api error", "err", err, "code", code)
@@ -690,6 +749,60 @@ func classifyError(err error) (status int, code, msg string) {
 		return 400, "UNKNOWN_SPELL", msg
 	case errors.Is(err, draft.ErrInvalidIndex):
 		return 400, "INVALID_INDEX", msg
+	case errors.Is(err, draft.ErrScoreExceedsBO):
+		return 409, "SCORE_EXCEEDS_BO", msg
+	case errors.Is(err, draft.ErrScoreBelowZero):
+		return 409, "SCORE_BELOW_ZERO", msg
+	case errors.Is(err, draft.ErrInvalidBestOf):
+		return 400, "INVALID_BEST_OF", msg
+	case errors.Is(err, draft.ErrInvalidGameNo):
+		return 400, "INVALID_GAME_NO", msg
+	case errors.Is(err, draft.ErrSeriesDecided):
+		return 409, "SERIES_DECIDED", msg
+	case errors.Is(err, draft.ErrGameLimit):
+		return 409, "GAME_LIMIT_REACHED", msg
+	case errors.Is(err, draft.ErrInvalidSide):
+		return 400, "INVALID_SIDE", msg
+	case errors.Is(err, ErrProfileActive):
+		return 409, "PROFILE_ACTIVE", msg
+	case errors.Is(err, ErrProfileLast):
+		return 409, "PROFILE_LAST", msg
+	case errors.Is(err, ErrProfileNotFound):
+		return 404, "PROFILE_NOT_FOUND", msg
+	case errors.Is(err, ErrProfileExists):
+		return 409, "PROFILE_EXISTS", msg
+	case errors.Is(err, ErrNoWorkingCopy):
+		return 404, "NO_WORKING_COPY", msg
+	case errors.Is(err, ErrMediaNotFound):
+		return 404, "MEDIA_NOT_FOUND", msg
+	case errors.Is(err, ErrMediaInUse):
+		return 409, "MEDIA_IN_USE", msg
+	case errors.Is(err, ErrFolderNotFound):
+		return 404, "FOLDER_NOT_FOUND", msg
+	case errors.Is(err, ErrFolderExists):
+		return 409, "FOLDER_EXISTS", msg
+	case errors.Is(err, ErrFolderNotEmpty):
+		return 409, "FOLDER_NOT_EMPTY", msg
+	case errors.Is(err, ErrFolderSystem):
+		return 409, "FOLDER_SYSTEM", msg
+	case errors.Is(err, ErrCasterNotFound):
+		return 404, "CASTER_NOT_FOUND", msg
+	case errors.Is(err, ErrCasterLimit):
+		return 409, "CASTER_LIMIT", msg
+	case errors.Is(err, ErrUnsupportedMedia):
+		return 400, "UNSUPPORTED_MEDIA", msg
+	case errors.Is(err, frame.ErrInvalid):
+		return 400, "PROFILE_INVALID", msg
+	case errors.Is(err, media.ErrSVGRejected):
+		return 400, "SVG_REJECTED", msg
+	case errors.Is(err, media.ErrFontInvalid):
+		return 400, "FONT_REJECTED", msg
+	case errors.Is(err, media.ErrFontTooLarge):
+		return 413, "FONT_TOO_LARGE", msg
+	case errors.Is(err, media.ErrZipTooLarge):
+		return 413, "ZIP_TOO_LARGE", msg
+	case errors.Is(err, media.ErrZipUnsafe):
+		return 400, "ZIP_UNSAFE", msg
 	case errors.Is(err, draft.ErrInvalidStep):
 		return 400, "INVALID_STEP", msg
 	case errors.Is(err, draft.ErrInvalidSequence):

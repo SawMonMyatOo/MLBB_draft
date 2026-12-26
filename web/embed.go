@@ -10,7 +10,7 @@ import (
 var raw embed.FS
 
 // Site returns the embedded site root (index.html, display.html, loading.html,
-// static/...). Files are read-only and never touch the DATA_DIR.
+// frame.html, static/...). Files are read-only and never touch the DATA_DIR.
 func Site() fs.FS {
 	sub, err := fs.Sub(raw, "site")
 	if err != nil {

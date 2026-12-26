@@ -2028,6 +2028,21 @@ step('swap', function () {
 playSwap();
 });
 }
+// Optional: apply the frame's active trim color to the draft/display overlays.
+// Off by default; the built-in display palette stays unchanged otherwise.
+function applyFrameTrim(payload) {
+var p = payload && payload.profile;
+var root = document.documentElement;
+if (p && p.applyTrimToOverlays && p.theme && p.theme.trim) {
+root.style.setProperty('--gold', p.theme.trim);
+root.style.setProperty('--gold-light', p.theme.trimLight || p.theme.trim);
+} else {
+root.style.removeProperty('--gold');
+root.style.removeProperty('--gold-light');
+}
+}
+store.on('frame', applyFrameTrim);
+fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyFrameTrim).catch(function () { });
 store.on('update', function () { if (store.state) renderAll(); });
 store.on('snapshot', function () {
 if (!store.state) return;

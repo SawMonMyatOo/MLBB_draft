@@ -106,6 +106,7 @@ func DefaultState() draft.State {
 		Settings: draft.DefaultSettings(),
 		Tournament: draft.Tournament{
 			Name: "MLBB CHAMPIONSHIP SERIES", Stage: "Grand Finals", Match: "Game 1", BestOf: 5,
+			Season: "Season 1", GameNo: 1,
 		},
 	}
 }

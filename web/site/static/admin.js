@@ -95,6 +95,45 @@
     return Math.max(lo, Math.min(hi, n));
   }
 
+  // ---- Automatic series / game number helpers (mirror internal/draft) ----
+  // Game No is never typed by the operator: Reset stores 0 (the frame shows
+  // GAME 1), Next Game advances it and it never passes the Best Of.
+  function winsNeededOf(st) {
+    var bo = st && st.tournament ? Number(st.tournament.bestOf) : 0;
+    if (bo === 1 || bo === 3 || bo === 5 || bo === 7) return Math.floor(bo / 2) + 1;
+    return 3;
+  }
+
+  function seriesDecided(st) {
+    if (!st) return false;
+    var wins = winsNeededOf(st);
+    var b = Number(st.blue && st.blue.score) || 0;
+    var r = Number(st.red && st.red.score) || 0;
+    return b >= wins || r >= wins;
+  }
+
+  function gameNoOf(st) {
+    var n = st && st.tournament ? Number(st.tournament.gameNo) : 1;
+    if (!isFinite(n) || n < 0) return 1;
+    return Math.floor(n);
+  }
+
+  function displayGameNo(st) {
+    var n = gameNoOf(st);
+    return n < 1 ? 1 : n;
+  }
+
+  function atGameLimit(st) {
+    var bo = st && st.tournament ? Number(st.tournament.bestOf) : 1;
+    return displayGameNo(st) >= (bo > 0 ? bo : 1);
+  }
+
+  function sideWord(side) {
+    if (side === 'blue') return 'Blue';
+    if (side === 'red') return 'Red';
+    return 'No result';
+  }
+
   function initialsOf(name, fallback) {
     var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
     if (!parts.length) return fallback || '?';
@@ -2511,7 +2550,24 @@
     setBtn($('btnSwapSides'), swapLocked);
     setBtn($('btnSwapSidesBlue'), swapLocked);
     setBtn($('btnSwapSidesRed'), swapLocked);
-    setBtn($('btnNextGame'), !loaded);
+    // Next Game is locked once either team has reached the wins needed.
+    var decided = loaded && seriesDecided(st);
+    setBtn($('btnNextGame'), !loaded || decided);
+    setBtn($('btnResetSeries'), !loaded);
+    var ngHint = $('nextGameHint');
+    if (ngHint) {
+      var msg = '';
+      if (decided) {
+        var t = st.tournament || {};
+        msg = 'Series decided at ' + ((st.blue && st.blue.score) || 0) + '–' + ((st.red && st.red.score) || 0) +
+          ' (Best of ' + (t.bestOf || 1) + '). Next Game is locked — use Reset Series to start a new one.';
+      } else if (loaded && atGameLimit(st)) {
+        msg = 'GAME ' + displayGameNo(st) + ' is the last possible game (Best of ' + ((st.tournament && st.tournament.bestOf) || 1) +
+          '). Next Game only accepts a Blue or Red win that decides the series.';
+      }
+      ngHint.hidden = !msg;
+      if (msg) setText(ngHint, msg);
+    }
     if (hint) {
       hint.hidden = !why;
       if (why) setText(hint, why + ' — sides can only swap while the draft is idle.');
@@ -3088,6 +3144,7 @@
   // ---------------------------------------------------------------------
   // nextWinnerSel is the "Who won?" segmented choice in the Next Game dialog.
   var nextWinnerSel = 'blue';
+  var nextGameCtx = null;
 
   function setWinnerSeg(winner) {
     nextWinnerSel = winner || 'none';
@@ -3097,6 +3154,52 @@
       var active = btns[i].getAttribute('data-winner') === nextWinnerSel;
       btns[i].classList.toggle('active', active);
       btns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (nextGameCtx) updateNextGameDialog();
+  }
+
+  // nextGameOutcome predicts what the server will do for the picked winner:
+  // a deciding result keeps the plate and locks Next Game, a non-deciding
+  // result advances to the next game, and no result is refused on the last
+  // possible game of the series.
+  function nextGameOutcome(st, winner) {
+    var t = st.tournament || {};
+    var bo = Number(t.bestOf) || 1;
+    var wins = winsNeededOf(st);
+    var blue = Number(st.blue && st.blue.score) || 0;
+    var red = Number(st.red && st.red.score) || 0;
+    var game = displayGameNo(st);
+    var nb = blue + (winner === 'blue' && blue < wins ? 1 : 0);
+    var nr = red + (winner === 'red' && red < wins ? 1 : 0);
+    var decided = nb >= wins || nr >= wins;
+    if (decided) {
+      return {
+        locked: false,
+        text: 'Score this game as a ' + sideWord(winner) + ' win (' + nb + '–' + nr + '). That decides the Best of ' + bo +
+          ': the plate stays on GAME ' + game + ' and Next Game locks until the series is reset.'
+      };
+    }
+    if (game >= bo) {
+      return {
+        locked: true,
+        text: 'GAME ' + game + ' is the last possible game of this Best of ' + bo + '. Pick Blue or Red so the winning result can decide the series.'
+      };
+    }
+    return {
+      locked: false,
+      text: 'Score this game with ' + sideWord(winner).toLowerCase() + ' (' + nb + '–' + nr + '), advance to GAME ' + (game + 1) +
+        ' and reset the draft. Game No is updated automatically.'
+    };
+  }
+
+  function updateNextGameDialog() {
+    if (!nextGameCtx) return;
+    var out = nextGameOutcome(nextGameCtx, currentWinnerSide(nextGameCtx));
+    setText($('confirmMessage'), out.text);
+    var okBtn = $('confirmOkBtn');
+    if (okBtn) {
+      okBtn.disabled = !!out.locked;
+      okBtn.title = out.locked ? 'Pick Blue or Red to decide the series' : '';
     }
   }
 
@@ -3121,16 +3224,19 @@
       var okBtn = $('confirmOkBtn');
       okBtn.textContent = opts.okText || 'Confirm';
       okBtn.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-gold');
+      okBtn.disabled = false;
+      okBtn.title = '';
       $('confirmOptions').hidden = !opts.options;
       if (opts.options) {
         $('optMoveScores').checked = true;
         $('optMovePlayers').checked = true;
       }
       $('nextGameOptions').hidden = !opts.nextGame;
+      nextGameCtx = null;
       if (opts.nextGame) {
-        setWinnerSeg('blue');
         $('optSwapSides').checked = true;
-        $('optIncrementGame').checked = true;
+        nextGameCtx = opts.state || (store && store.state) || null;
+        setWinnerSeg('blue');
       }
       $('confirmModal').hidden = false;
       setTimeout(function () {
@@ -3154,6 +3260,12 @@
       return;
     }
     modal.hidden = true;
+    nextGameCtx = null;
+    var okReset = $('confirmOkBtn');
+    if (okReset) {
+      okReset.disabled = false;
+      okReset.title = '';
+    }
     var r = confirmResolve;
     confirmResolve = null;
     if (r) r(!!result);
@@ -3203,18 +3315,24 @@
   function nextGame() {
     if (!store || !store.state) return;
     var st = store.state;
+    if (seriesDecided(st)) {
+      toast('Series decided — use Reset Series to start a new one.', 'warn');
+      return;
+    }
     askConfirm({
       title: 'Next Game',
-      message: 'Score this game, advance the game number and reset the draft for ' +
-        (st.tournament && st.tournament.match ? st.tournament.match : 'the next game') + '.',
+      message: 'Score this game and reset the draft for the next game.',
       okText: 'Start Next Game',
-      nextGame: true
+      nextGame: true,
+      state: st
     }).then(function (ok) {
       if (!ok) return;
+      // Game No is automatic now: Next Game always advances it (within the
+      // Best Of), so there is no manual increment switch.
       var payload = {
         winner: currentWinnerSide(st),
         swap: $('optSwapSides').checked,
-        increment: $('optIncrementGame').checked
+        increment: true
       };
       api('POST', '/api/teams/next-game', payload).then(function (res) {
         toast('Next game ready', 'ok');
@@ -3222,6 +3340,15 @@
           if (store.state) render();
         });
       }).catch(fail);
+    });
+  }
+
+  function resetSeries() {
+    runDraftAction('/api/series/reset', $('btnResetSeries'), 'Series reset', {
+      title: 'Reset Series',
+      message: 'Clear both series scores, set Game No to 0 (the frame shows GAME 1) and reset the draft? Teams, players, logos, order and settings are kept.',
+      okText: 'Reset Series',
+      danger: true
     });
   }
 
@@ -3658,7 +3785,7 @@ function openSyncModal() {
   function resetDraft() {
     runDraftAction('/api/draft/reset', $('btnReset'), 'Draft reset', {
       title: 'Reset Draft',
-      message: 'Reset the draft? All picks, bans, history and overtime are cleared, and the draft returns to idle. Teams, ban/pick order and settings are kept.',
+      message: 'Reset the draft? All picks, bans, history and overtime are cleared, Game No returns to 0 (the frame shows GAME 1) and the draft returns to idle. Teams, scores, ban/pick order and settings are kept.',
       okText: 'Reset Draft',
       danger: true
     });
@@ -3674,8 +3801,12 @@ function openSyncModal() {
   }
 
   function syncTournament(st) {
-    if (dirty.tour || !st) return;
+    if (!st) return;
     var t = st.tournament || {};
+    // Game No is read-only and always live, even while other fields have
+    // unsaved edits (it is not part of the PATCH /api/tournament form).
+    setVal($('tourGameNo'), String(gameNoOf(st)));
+    if (dirty.tour) return;
     setVal($('tourName'), t.name || '');
     setVal($('tourStage'), t.stage || '');
     setVal($('tourMatch'), t.match || '');
@@ -3734,8 +3865,10 @@ function openSyncModal() {
     var origin = window.location.origin && window.location.origin !== 'null' ? window.location.origin : '';
     setVal($('displayUrl'), origin + '/display');
     setVal($('loadingUrl'), origin + '/loading');
+    setVal($('frameUrl'), origin + '/frame');
     $('btnOpenDisplay').href = '/display';
     $('btnOpenLoading').href = '/loading';
+    $('btnOpenFrame').href = '/frame';
   }
 
   function syncDisplay(st) {
@@ -4346,6 +4479,9 @@ function openSyncModal() {
     on('btnCopyLoading', 'click', function () {
       copyUrl($('loadingUrl'));
     });
+    on('btnCopyFrame', 'click', function () {
+      copyUrl($('frameUrl'));
+    });
 
     // --- Data & backup ---
     on('btnBackup', 'click', downloadBackup);
@@ -4356,6 +4492,7 @@ function openSyncModal() {
     on('btnSwapSidesBlue', 'click', swapSides);
     on('btnSwapSidesRed', 'click', swapSides);
     on('btnNextGame', 'click', nextGame);
+    on('btnResetSeries', 'click', resetSeries);
     on('nextWinner', 'click', function (ev) {
       var btn = ev.target && ev.target.closest ? ev.target.closest('[data-winner]') : null;
       if (btn) setWinnerSeg(btn.getAttribute('data-winner'));

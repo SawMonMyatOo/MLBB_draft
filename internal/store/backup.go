@@ -17,7 +17,9 @@ import (
 
 var (
 	ErrBadBackup = errors.New("invalid backup archive")
-	assetPathRE  = regexp.MustCompile(`^assets/[0-9a-f]{2}/[0-9a-f]{64}\.(png|jpg)$`)
+	assetPathRE  = regexp.MustCompile(`^assets/[0-9a-f]{2}/[0-9a-f]{64}\.(png|jpg|jpeg|webp|gif)$`)
+	mediaPathRE  = regexp.MustCompile(`^media/[0-9a-f]{2}/[0-9a-f]{64}\.(svg|woff2|ttf|otf)$`)
+	backupDocs   = map[string]bool{"state.json": true, "heroes.json": true, "spells.json": true, "frame.json": true, "media.json": true}
 )
 
 const (
@@ -45,7 +47,7 @@ func (s *Store) Backup(w io.Writer) error {
 			return err
 		}
 		name := filepath.ToSlash(rel)
-		include := name == "state.json" || name == "heroes.json" || name == "spells.json" || assetPathRE.MatchString(name)
+		include := backupDocs[name] || assetPathRE.MatchString(name) || mediaPathRE.MatchString(name)
 		if !include {
 			return nil
 		}
@@ -58,7 +60,7 @@ func (s *Store) Backup(w io.Writer) error {
 			return err
 		}
 		hdr.Name = name
-		if strings.HasPrefix(name, "assets/") {
+		if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "media/") {
 			hdr.Method = zip.Store
 		} else {
 			hdr.Method = zip.Deflate
@@ -111,8 +113,8 @@ func (s *Store) Restore(r io.ReaderAt, size int64) error {
 			continue
 		}
 		name := f.Name
-		isJSON := name == "state.json" || name == "heroes.json" || name == "spells.json"
-		isAsset := assetPathRE.MatchString(name)
+		isJSON := backupDocs[name]
+		isAsset := assetPathRE.MatchString(name) || mediaPathRE.MatchString(name)
 		if !isJSON && !isAsset {
 			return fmt.Errorf("%w: unexpected entry %q", ErrBadBackup, name)
 		}
@@ -159,7 +161,7 @@ func (s *Store) Restore(r io.ReaderAt, size int64) error {
 	if err := readJSONFile(filepath.Join(tmp, "state.json"), &st); err != nil {
 		return fmt.Errorf("%w: state.json: %v", ErrBadBackup, err)
 	}
-	for _, name := range []string{"heroes.json", "spells.json"} {
+	for _, name := range []string{"heroes.json", "spells.json", "frame.json", "media.json"} {
 		p := filepath.Join(tmp, name)
 		if _, err := os.Stat(p); err != nil {
 			continue
@@ -175,10 +177,15 @@ func (s *Store) Restore(r io.ReaderAt, size int64) error {
 			if err := readJSONFile(p, &sp); err != nil {
 				return fmt.Errorf("%w: %s: %v", ErrBadBackup, name, err)
 			}
+		default:
+			var v any
+			if err := readJSONFile(p, &v); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrBadBackup, name, err)
+			}
 		}
 	}
 
-	for _, name := range []string{"state.json", "heroes.json", "spells.json"} {
+	for _, name := range []string{"state.json", "heroes.json", "spells.json", "frame.json", "media.json"} {
 		b, err := os.ReadFile(filepath.Join(tmp, name))
 		if os.IsNotExist(err) {
 			continue
@@ -189,30 +196,35 @@ func (s *Store) Restore(r io.ReaderAt, size int64) error {
 			return err
 		}
 	}
-	srcAssets := filepath.Join(tmp, "assets")
-	return filepath.WalkDir(srcAssets, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
+	for _, dir := range []string{"assets", "media"} {
+		srcAssets := filepath.Join(tmp, dir)
+		if err := filepath.WalkDir(srcAssets, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if d.IsDir() {
 				return nil
 			}
+			rel, err := filepath.Rel(tmp, path)
+			if err != nil {
+				return err
+			}
+			dst := filepath.Join(s.dir, rel)
+			if _, err := os.Stat(dst); err == nil {
+				return nil
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			return os.Rename(path, dst)
+		}); err != nil {
 			return err
 		}
-		if d.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(tmp, path)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(s.dir, rel)
-		if _, err := os.Stat(dst); err == nil {
-			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return os.Rename(path, dst)
-	})
+	}
+	return nil
 }
 
 func readJSONFile(path string, dst any) error {

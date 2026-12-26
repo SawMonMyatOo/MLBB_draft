@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -96,6 +97,15 @@ type Service struct {
 	swapUndo    *swapSnapshot
 	lastSyncMu  sync.Mutex
 	lastSyncAt  time.Time
+
+	// Broadcast frame (frame.json) and Media Library (media.json). Lock order
+	// is always mu → frameMu → mediaMu; nothing holding frameMu or mediaMu
+	// takes s.mu.
+	frameMu   sync.Mutex
+	frame     frameState
+	mediaMu   sync.Mutex
+	media     mediaState
+	lastGameN int
 }
 
 // settingsSchemaVersion is the current layout of the persisted settings. It
@@ -175,6 +185,15 @@ func NewServiceWith(ctx context.Context, cfg ServiceConfig, onReady func(*Servic
 	eng := s.newEngine(state)
 	eng.Recover(time.Now())
 	s.eng = eng
+	s.lastGameN = state.Tournament.DisplayGameNumber()
+	if err := s.loadMediaLibrary(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	if err := s.loadFrameState(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	// Bundled artwork: a fresh install imports it; an existing data directory
 	// repairs images that a new build replaced (seed-art version stamp).
 	s.ImportBundledAssets(ctx, cfg.Web)
@@ -239,6 +258,28 @@ func (s *Service) AssetsDir() string { return s.assets.Dir() }
 // SaveImageBytes optimizes an uploaded image for kind and stores it.
 func (s *Service) SaveImageBytes(b []byte, kind assets.Kind) (string, error) {
 	return s.storeImageBytes(b, kind)
+}
+
+// SavePlayerHead crops an uploaded/player photo around fx/fy and stores the
+// exact 256x256 WebP cutout (<= 20 KB).
+func (s *Service) SavePlayerHead(b []byte, fx, fy float64) (string, error) {
+	if len(b) == 0 {
+		return "", fmt.Errorf("%w: empty file", assets.ErrUnsupported)
+	}
+	res, err := assets.OptimizePlayerHead(b, fx, fy)
+	if err != nil {
+		return "", err
+	}
+	return s.assets.StoreResult(res)
+}
+
+// PhotoBytes reads a stored photo so a head crop can be regenerated from it.
+func (s *Service) PhotoBytes(url string) ([]byte, error) {
+	p, ok := s.assets.Resolve(url)
+	if !ok {
+		return nil, fmt.Errorf("%w: photo not found", ErrBadRequest)
+	}
+	return os.ReadFile(p)
 }
 
 // ImportImageURL downloads (HTTPS, SSRF-checked) and stores an image.
@@ -362,6 +403,17 @@ func (s *Service) commitStateLocked(st draft.State) {
 		return
 	}
 	s.hub.Broadcast(sse.Event{ID: st.Revision, Name: "state", Data: b})
+	// Auto-show casters for N seconds at the start of each game: triggered
+	// whenever the game number changes, whichever mutation changed it
+	// (Next Game, PATCH /api/series, series reset).
+	// DisplayGameNumber (0 and 1 both mean game 1 on stage) keeps Reset from
+	// looking like a game change while Next Game advancing the plate still
+	// triggers it. A deciding game keeps the plate, so it does not trigger.
+	if gameNo := st.Tournament.DisplayGameNumber(); gameNo != s.lastGameN {
+		prev := s.lastGameN
+		s.lastGameN = gameNo
+		s.autoShowCastersOnGameChange(prev, gameNo)
+	}
 }
 
 func (s *Service) toastLocked(revision int64, msg string) {
@@ -494,9 +546,23 @@ func (s *Service) RestoreBackup(r io.ReaderAt, size int64) error {
 	eng.Recover(time.Now())
 	s.eng = eng
 	after := s.eng.Snapshot()
+	s.lastGameN = after.Tournament.DisplayGameNumber()
 	if err := s.st.SaveState(after); err != nil {
 		return err
 	}
+	// Frame profiles, casters and the Media Library live in the backup too;
+	// reload them and tell the overlays about the restored frame.
+	if err := s.loadMediaLibrary(); err != nil {
+		return err
+	}
+	if err := s.loadFrameState(); err != nil {
+		return err
+	}
+	s.frameMu.Lock()
+	s.frame.Rev++
+	_ = s.saveFrameLocked()
+	s.broadcastFrameLocked()
+	s.frameMu.Unlock()
 	s.broadcastCatalogLocked("heroes", after.Revision)
 	s.broadcastCatalogLocked("spells", after.Revision)
 	b, _ := json.Marshal(after)

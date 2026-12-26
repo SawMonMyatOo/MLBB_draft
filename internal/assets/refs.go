@@ -26,9 +26,11 @@ func StateRefs(st *draft.State, remap map[string]string) []Ref {
 	logo(&st.Red.Logo)
 	for i := range st.Blue.Players {
 		rewrite(&st.Blue.Players[i].Img, KindPlayerPhoto)
+		rewrite(&st.Blue.Players[i].HeadImg, KindPlayerHead)
 	}
 	for i := range st.Red.Players {
 		rewrite(&st.Red.Players[i].Img, KindPlayerPhoto)
+		rewrite(&st.Red.Players[i].HeadImg, KindPlayerHead)
 	}
 	for _, side := range []string{draft.SideBlue, draft.SideRed} {
 		for i := range st.Draft.Picks[side] {
@@ -88,7 +90,7 @@ type Ref struct {
 // portrait (the larger limit keeps the icon sharp on big screens).
 func KindForURL(refs []Ref) func(string) Kind {
 	best := map[string]Kind{}
-	rank := map[Kind]int{KindSpellIcon: 1, KindHeroAvatar: 2, KindTeamLogo: 3, KindPlayerPhoto: 4, KindHeroPortrait: 5}
+	rank := map[Kind]int{KindSpellIcon: 1, KindHeroAvatar: 2, KindTeamLogo: 3, KindPlayerPhoto: 4, KindHeroPortrait: 5, KindPlayerHead: 6}
 	for _, r := range refs {
 		if !strings.HasPrefix(r.URL, "/assets/") {
 			continue

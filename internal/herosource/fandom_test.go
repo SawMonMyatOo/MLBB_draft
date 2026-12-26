@@ -40,6 +40,13 @@ func TestParseFandomRenderedTable(t *testing.T) {
 	if strings.Join(alice.Lanes, ",") != "EXP" && strings.Join(alice.Lanes, ",") != "EXP,Mid" {
 		t.Errorf("Alice lanes = %v", alice.Lanes)
 	}
+	// Lazy-loaded row: real URL comes from data-src, not the data: placeholder.
+	if !strings.Contains(alice.AvatarURL, "Hero041-icon.png/revision/latest/scale-to-width-down/256") {
+		t.Errorf("Alice lazy avatar not resolved to real image: %q", alice.AvatarURL)
+	}
+	if strings.HasPrefix(strings.ToLower(alice.AvatarURL), "data:") {
+		t.Errorf("Alice avatar kept data: placeholder: %q", alice.AvatarURL)
+	}
 	balmond := byName["Balmond"]
 	if len(balmond.Roles) != 1 || balmond.Roles[0] != "Fighter" {
 		t.Errorf("Balmond roles = %v", balmond.Roles)

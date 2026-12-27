@@ -277,6 +277,16 @@ if (!payload || typeof payload !== 'object') return;
 self.frameHeads = payload;
 self._emit('frame-heads', payload);
 });
+listen('frame-cameras', function (ev) {
+var payload = parseJSON(ev.data);
+if (!payload || typeof payload !== 'object') return;
+self.frameCameras = payload;
+self._emit('frame-cameras', payload);
+});
+listen('cameras', function (ev) {
+var payload = parseJSON(ev.data);
+if (payload && typeof payload === 'object') self._emit('cameras', payload);
+});
 listen('screen', function (ev) {
 var payload = parseJSON(ev.data);
 if (!payload || !payload.state) return;

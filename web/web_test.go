@@ -10,12 +10,12 @@ import (
 // maxOverlayJS is the per-page JavaScript budget (inline scripts plus
 // referenced local scripts) for the OBS overlays. The frame overlay is a full
 // profile renderer (shapes, gradients, score pips, player heads, casters,
-// tokens), so it has its own larger budget; the display overlay's optional
-// frame-trim sync and the optional lane-icon loader add a small amount over
-// the original 40 KB budget.
+// tokens, view-only camera feeds and managed centre branding), so it has its
+// own larger budget; the display overlay's optional frame-trim sync and the
+// optional lane-icon loader add a small amount over the original 40 KB budget.
 const (
 	maxOverlayJS      = 44 * 1024
-	maxFrameOverlayJS = 68 * 1024
+	maxFrameOverlayJS = 88 * 1024
 )
 
 var (
@@ -345,6 +345,7 @@ func TestFrameOverlayHooks(t *testing.T) {
 		"lastRev",
 		"lastStateRevision",
 		"state.revision !== lastStateRevision",
+		"bind === 'logo.center'",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("frame.html is missing expected hook %q", want)
@@ -439,6 +440,7 @@ func TestAdminAssetsHaveNoExternalDependencies(t *testing.T) {
 			t.Errorf("%s mentions a CDN", name)
 		}
 	}
+
 	// The admin page must only pull same-origin scripts/styles.
 	for _, name := range []string{"index.html", "static/admin.js", "static/admin.css"} {
 		src := readEmbedded(t, name)
@@ -446,6 +448,38 @@ func TestAdminAssetsHaveNoExternalDependencies(t *testing.T) {
 			if strings.Contains(src, bad) {
 				t.Errorf("%s contains a protocol-relative or remote import (%q)", name, bad)
 			}
+		}
+	}
+}
+
+func TestAdminHasVDOCameraPreviewControls(t *testing.T) {
+	src := readEmbedded(t, "index.html")
+	for _, id := range []string{"cameraPreviewAspect", "cameraPreviewMirror", "btnCameraPreview", "btnCameraOpenViewer", "cameraFeedPreview"} {
+		if !strings.Contains(src, `id="`+id+`"`) {
+			t.Errorf("index.html is missing camera preview control %q", id)
+		}
+	}
+	if !strings.Contains(src, `id="btnCameraOpenViewer" href="#" target="_blank"`) ||
+		!strings.Contains(src, `rel="noopener noreferrer"`) {
+		t.Error("camera viewer fallback must open a new tab without giving it access to the opener")
+	}
+	for _, id := range []string{"cameraPreviewAspect", "cameraStyleAspect", "cameraFitAspect"} {
+		idAt := strings.Index(src, `id="`+id+`"`)
+		if idAt < 0 {
+			t.Errorf("index.html is missing camera aspect control %q", id)
+			continue
+		}
+		selectAt := strings.LastIndex(src[:idAt], "<select")
+		selectEnd := strings.Index(src[idAt:], "</select>")
+		if selectAt < 0 || selectEnd < 0 ||
+			!strings.Contains(src[selectAt:idAt+selectEnd], `<option value="16:9" selected>16:9</option>`) {
+			t.Errorf("%s should default to 16:9", id)
+		}
+	}
+	css := readEmbedded(t, "static/admin.css")
+	for _, want := range []string{"max-width: 720px", "aspect-ratio: 16 / 9", "border: 3px solid var(--gold)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("camera preview style is missing %q", want)
 		}
 	}
 }

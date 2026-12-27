@@ -842,6 +842,12 @@ func (e *Engine) SetTournament(t Tournament) error {
 }
 
 func (e *Engine) UpdateTeam(side, name, code string, score int) error {
+	return e.UpdateTeamCamera(side, name, code, score, nil)
+}
+
+// UpdateTeamCamera updates the team identity fields and optionally its bound
+// broadcast camera as one draft-state revision.
+func (e *Engine) UpdateTeamCamera(side, name, code string, score int, cameraFeedID *string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t := e.teamLocked(side)
@@ -857,6 +863,9 @@ func (e *Engine) UpdateTeam(side, name, code string, score int) error {
 	t.Name = strings.TrimSpace(name)
 	t.Code = truncateRunes(strings.TrimSpace(code), 4)
 	t.Score = score
+	if cameraFeedID != nil {
+		t.CameraFeedID = strings.TrimSpace(*cameraFeedID)
+	}
 	e.bumpLocked()
 	return nil
 }

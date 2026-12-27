@@ -182,11 +182,12 @@ type Player struct {
 }
 
 type Team struct {
-	Name    string    `json:"name"`
-	Code    string    `json:"code"`
-	Logo    string    `json:"logo,omitempty"`
-	Score   int       `json:"score"`
-	Players [5]Player `json:"players"`
+	Name         string    `json:"name"`
+	Code         string    `json:"code"`
+	Logo         string    `json:"logo,omitempty"`
+	Score        int       `json:"score"`
+	CameraFeedID string    `json:"cameraFeedId,omitempty"`
+	Players      [5]Player `json:"players"`
 }
 
 // Step is one expanded ban/pick/swap slot.

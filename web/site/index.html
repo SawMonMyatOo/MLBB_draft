@@ -953,6 +953,182 @@
           </div>
         </div>
 
+        <div class="card" id="cameraFeedCard">
+          <div class="card-head">
+            <div class="card-title">Camera feeds</div>
+            <span class="muted small" id="cameraFeedCount">0 / 4</span>
+          </div>
+          <p class="hint">Add view-only VDO.Ninja links (up to four feeds). Paste a viewer URL like
+            <code>vdo.ninja/?view=STREAM_ID</code>, or paste just the stream ID. If VDO.Ninja gave you a camera
+            publishing link like <code>vdo.ninja/view?push=ID</code>, paste the whole link so its <code>view</code>
+            room is preserved. For a solo <code>?view=ID</code> link, the Default room below is applied if the URL
+            does not already specify one. Room feeds open as an individual solo view, not as a room-join page.
+            Validation checks the link format; the camera must be actively publishing with that ID to show video.
+            A muted preview starts after validation. If it stays blank, use <b>Open viewer in new tab</b> to check
+            the stream outside the embedded preview. Use <b>Add feed</b> to save the feed.</p>
+          <div class="form-grid three">
+            <label class="field"><span class="lbl">Feed name</span>
+              <input class="inp" id="cameraFeedName" type="text" maxlength="60" placeholder="Main camera"></label>
+            <label class="field span-2"><span class="lbl">VDO.Ninja link</span>
+              <input class="inp" id="cameraFeedLink" type="text" placeholder="vdo.ninja/?view=..." autocomplete="off"></label>
+            <label class="field"><span class="lbl">Default room</span>
+              <input class="inp" id="cameraFeedRoom" type="text" maxlength="128" value="view" placeholder="view" autocomplete="off"></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnCameraParse" type="button">Validate link</button>
+            <button class="btn btn-gold btn-sm" id="btnCameraAdd" type="button">Add feed</button>
+            <span class="hint" id="cameraParseStatus">No link validated.</span>
+          </div>
+          <div class="camera-preview-settings">
+            <label class="field"><span class="lbl">Preview aspect</span>
+              <select class="inp inp-sm" id="cameraPreviewAspect">
+                <option value="16:9" selected>16:9</option><option value="4:3">4:3</option>
+                <option value="1:1">1:1</option><option value="9:16">9:16</option>
+              </select></label>
+            <label class="check"><input id="cameraPreviewMirror" type="checkbox"><span>Mirror preview</span></label>
+            <button class="btn btn-ghost btn-sm" id="btnCameraPreview" type="button" disabled>Start preview</button>
+            <a class="btn btn-ghost btn-sm" id="btnCameraOpenViewer" href="#" target="_blank"
+              rel="noopener noreferrer" hidden>Open viewer in new tab</a>
+            <span class="hint" id="cameraPreviewStatus">Validate a link before starting a muted preview.</span>
+          </div>
+          <div class="camera-preview-wrap" id="cameraPreviewWrap" hidden>
+            <iframe id="cameraFeedPreview" title="Muted VDO.Ninja camera preview" allow="autoplay"
+              sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" loading="lazy"
+              tabindex="-1"></iframe>
+          </div>
+          <div id="cameraFeedList" class="camera-feed-list"></div>
+
+          <div class="divider"></div>
+          <div class="card-title">Slots &amp; team assignment</div>
+          <div class="form-grid two">
+            <label class="field"><span class="lbl">Left slot binding</span>
+              <select class="inp" id="cameraLeftBinding">
+                <option value="followTeam">Follow team</option>
+                <option value="manual">Manual feed</option>
+              </select></label>
+            <label class="field"><span class="lbl">Left slot feed</span>
+              <select class="inp" id="cameraLeftFeed"><option value="">Automatic / none</option></select></label>
+            <label class="field"><span class="lbl">Right slot binding</span>
+              <select class="inp" id="cameraRightBinding">
+                <option value="followTeam">Follow team</option>
+                <option value="manual">Manual feed</option>
+              </select></label>
+            <label class="field"><span class="lbl">Right slot feed</span>
+              <select class="inp" id="cameraRightFeed"><option value="">Automatic / none</option></select></label>
+          </div>
+          <div class="form-grid two">
+            <label class="field"><span class="lbl">Blue team camera</span>
+              <select class="inp" id="cameraTeamBlue"><option value="">No camera</option></select></label>
+            <label class="field"><span class="lbl">Red team camera</span>
+              <select class="inp" id="cameraTeamRed"><option value="">No camera</option></select></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnCameraSaveSlots" type="button">Save slots</button>
+          </div>
+
+          <div class="divider"></div>
+          <div class="card-title">Slot style</div>
+          <div class="form-grid two">
+            <label class="field"><span class="lbl">Preset</span>
+              <select class="inp" id="cameraStylePreset"><option value="esports">Esports</option><option value="clean">Clean</option><option value="cinematic">Cinematic</option></select></label>
+            <label class="field"><span class="lbl">Aspect</span>
+              <select class="inp" id="cameraStyleAspect"><option value="16:9" selected>16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option></select></label>
+            <label class="field"><span class="lbl">Fit</span>
+              <select class="inp" id="cameraStyleFit"><option value="cover">Cover</option><option value="contain">Contain</option></select></label>
+            <label class="check"><input id="cameraStyleMirror" type="checkbox"><span>Mirror camera</span></label>
+          </div>
+          <div class="stat-actions">
+            <button class="btn btn-gold btn-sm" id="btnCameraSaveStyleLeft" type="button">Save left style</button>
+            <button class="btn btn-gold btn-sm" id="btnCameraSaveStyleRight" type="button">Save right style</button>
+            <label class="field inline-field"><span class="lbl">Fit aspect</span>
+              <select class="inp inp-sm" id="cameraFitAspect" aria-label="Camera fit aspect">
+                <option value="16:9" selected>16:9</option><option value="4:3">4:3</option>
+                <option value="1:1">1:1</option><option value="9:16">9:16</option>
+              </select></label>
+            <button class="btn btn-ghost btn-sm" id="btnCameraFitLeft" type="button">Fit left to free area</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraFitRight" type="button">Fit right to free area</button>
+          </div>
+
+          <div class="divider"></div>
+          <div class="card-title">Live camera visibility</div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnCameraShowLeft" type="button">Show left</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraHideLeft" type="button">Hide left</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraShowRight" type="button">Show right</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraHideRight" type="button">Hide right</button>
+            <button class="btn btn-gold btn-sm" id="btnCameraToggleBoth" type="button">Toggle both</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraSwap" type="button">Swap sides</button>
+            <button class="btn btn-ghost btn-sm" id="btnCameraResetSwap" type="button">Reset swap</button>
+          </div>
+          <p class="hint" id="cameraStatusText">Camera state unavailable.</p>
+        </div>
+
+        <div class="card" id="frameCasterTagCard">
+          <div class="card-head">
+            <div class="card-title">Caster name tag</div>
+            <span class="muted small" id="frameCasterTagBadge">HIDDEN</span>
+          </div>
+          <p class="hint">Add multiple names, select one caster, then show that microphone tag in the red upper corner.</p>
+          <div class="caster-admin-add">
+            <label class="field"><span class="lbl">Add caster name (up to 6)</span>
+              <input class="inp" id="frameCasterNewName" type="text" maxlength="40" placeholder="Caster name"></label>
+            <button class="btn btn-ghost btn-sm" id="btnFrameCasterAdd" type="button">Add caster</button>
+          </div>
+          <div class="caster-admin-list" id="frameCasterList" role="radiogroup" aria-label="Select the caster name for the frame tag"></div>
+          <div class="stat-actions">
+            <button class="btn btn-ghost btn-sm" id="btnFrameCasterNamesSave" type="button">Save name edits</button>
+            <label class="check"><input id="frameCasterTagVisible" type="checkbox"><span>Show caster name on frame</span></label>
+            <button class="btn btn-gold btn-sm" id="btnFrameCasterTagSave" type="button">Save tag visibility</button>
+            <span class="hint" id="frameCasterTagStatus">Caster tag is hidden.</span>
+          </div>
+        </div>
+
+        <div class="card" id="frameLogoCard">
+          <div class="card-head">
+            <div class="card-title">Centre logo</div>
+            <span class="muted small" id="frameLogoStatusBadge">UNKNOWN</span>
+          </div>
+          <p class="hint">Manage the centre branding logo without changing the frame profile itself.</p>
+          <div class="camera-logo-preview"><img id="frameLogoPreview" alt="Centre logo preview" hidden></div>
+          <div class="form-grid three">
+            <label class="field"><span class="lbl">Horizontal position</span>
+              <input class="inp" id="frameLogoX" type="number" min="0" max="1920" step="1" value="880"></label>
+            <label class="field"><span class="lbl">Vertical position</span>
+              <input class="inp" id="frameLogoY" type="number" min="0" max="135" step="1" value="6"></label>
+            <label class="field"><span class="lbl">Width</span>
+              <input class="inp" id="frameLogoW" type="number" min="1" max="1920" step="1" value="160"></label>
+            <label class="field"><span class="lbl">Height</span>
+              <input class="inp" id="frameLogoH" type="number" min="1" max="135" step="1" value="74"></label>
+            <label class="field"><span class="lbl">Opacity</span>
+              <input class="inp" id="frameLogoOpacity" type="number" min="0" max="1" step="0.05" value="1"></label>
+            <label class="field"><span class="lbl">Fit</span>
+              <select class="inp" id="frameLogoFit"><option value="contain">Contain</option><option value="cover">Cover</option></select></label>
+            <label class="field"><span class="lbl">Mode</span>
+              <select class="inp" id="frameLogoMode"><option value="single">Single</option><option value="manual">Manual</option><option value="rotate">Rotate</option></select></label>
+            <label class="field"><span class="lbl">Rotate interval (sec)</span>
+              <input class="inp" id="frameLogoInterval" type="number" min="3" max="60" step="1" value="8"></label>
+            <label class="field"><span class="lbl">Active logo</span>
+              <select class="inp" id="frameLogoActive"><option value="0">Logo 1</option></select></label>
+          </div>
+          <div class="form-grid three">
+            <label class="check"><input id="frameLogoVisible" type="checkbox"><span>Logo visible</span></label>
+            <label class="check"><input id="frameLogoPlate" type="checkbox"><span>Plate background</span></label>
+            <label class="check"><input id="frameLogoShadow" type="checkbox"><span>Shadow</span></label>
+            <label class="field"><span class="lbl">Plate tone</span>
+              <select class="inp" id="frameLogoPlateTone"><option value="auto">Auto</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+          </div>
+          <div class="stat-actions">
+            <label class="btn btn-ghost btn-sm" for="frameLogoFile">Choose logo</label>
+            <input id="frameLogoFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+            <button class="btn btn-gold btn-sm" id="btnFrameLogoUpload" type="button">Upload logo</button>
+            <button class="btn btn-gold btn-sm" id="btnFrameLogoSave" type="button">Save configuration</button>
+            <button class="btn btn-ghost btn-sm" id="btnFrameLogoShow" type="button">Show</button>
+            <button class="btn btn-ghost btn-sm" id="btnFrameLogoHide" type="button">Hide</button>
+            <button class="btn btn-ghost btn-sm" id="btnFrameLogoNext" type="button">Next</button>
+          </div>
+          <p class="hint" id="frameLogoStatus">Logo endpoints are loading…</p>
+        </div>
+
         <div class="card" id="frameHeadsCard">
           <div class="card-title">Player heads</div>
           <p class="hint">Head cutouts are 256 × 256 WebP (≤ 20 KB). Missing heads fall back to a silhouette. Order

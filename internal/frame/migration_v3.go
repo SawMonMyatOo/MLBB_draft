@@ -13,7 +13,7 @@ import (
 // v3 broadcast layout. It is idempotent: running it on a v3 profile is a
 // no-op apart from normalizing derived percentages and contrast data.
 func migrateV2ToV3(p *Profile, originalFrom int) {
-	if p.SchemaVersion >= SchemaVersion {
+	if p.SchemaVersion >= V3SchemaVersion {
 		return
 	}
 	// Normalize metadata. A v1 profile that went through the v2 upgrade keeps

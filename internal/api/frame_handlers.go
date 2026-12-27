@@ -490,6 +490,34 @@ func (s *Server) handleCasterSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "show": sh})
 }
 
+// handleCasterCornerTag saves the editable caster microphone tag.
+func (s *Server) handleCasterCornerTag(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string  `json:"name"`
+		CasterID *string `json:"casterId"`
+		Visible  *bool   `json:"visible"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Visible == nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "visible is required")
+		return
+	}
+	var sh CasterShow
+	var err error
+	if req.CasterID != nil {
+		sh, err = s.svc.CasterSelectCornerTag(*req.CasterID, *req.Visible)
+	} else {
+		sh, err = s.svc.CasterSetCornerTag(req.Name, *req.Visible)
+	}
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "show": sh})
+}
+
 // handleCastersShow implements POST /api/casters/show {seconds?, stay?}.
 // Omitting the body (or stay=true, or seconds=0) keeps the strip up until
 // POST /api/casters/hide; a positive seconds value auto-hides after N seconds.

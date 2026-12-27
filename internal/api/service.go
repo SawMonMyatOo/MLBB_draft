@@ -105,11 +105,14 @@ type Service struct {
 	// Broadcast frame (frame.json) and Media Library (media.json). Lock order
 	// is always mu → frameMu → mediaMu; nothing holding frameMu or mediaMu
 	// takes s.mu.
-	frameMu   sync.Mutex
-	frame     frameState
-	mediaMu   sync.Mutex
-	media     mediaState
-	lastGameN int
+	frameMu        sync.Mutex
+	frame          frameState
+	cameraMu       sync.Mutex
+	cameraStatus   map[string]CameraFeedStatus
+	cameraStatusAt map[string]time.Time
+	mediaMu        sync.Mutex
+	media          mediaState
+	lastGameN      int
 	// autoHideHeads is an atomic mirror of Settings.AutoHideHeadsSec so
 	// frameMu holders can start the auto-hide timer without taking s.mu.
 	autoHideHeads atomic.Int64
@@ -175,23 +178,25 @@ func NewServiceWith(ctx context.Context, cfg ServiceConfig, onReady func(*Servic
 		maxMB = 5
 	}
 	s := &Service{
-		st:          st,
-		hub:         sse.NewHub(256),
-		assets:      assets.New(st.AssetsDir(), int64(maxMB)<<20),
-		log:         cfg.Logger,
-		heroes:      heroes,
-		spells:      spells,
-		web:         cfg.Web,
-		maxUpload:   int64(maxMB) << 20,
-		wake:        make(chan struct{}, 1),
-		closed:      make(chan struct{}),
-		runDone:     make(chan struct{}),
-		sources:     cfg.Sources,
-		heroHTTP:    cfg.HeroHTTP,
-		heroNet:     cfg.HeroNetwork,
-		autoImport:  cfg.AutoImportHeroes,
-		screenClock: cfg.ScreenClock,
-		screenTZ:    strings.TrimSpace(os.Getenv("TZ")),
+		st:             st,
+		hub:            sse.NewHub(256),
+		assets:         assets.New(st.AssetsDir(), int64(maxMB)<<20),
+		cameraStatus:   map[string]CameraFeedStatus{},
+		cameraStatusAt: map[string]time.Time{},
+		log:            cfg.Logger,
+		heroes:         heroes,
+		spells:         spells,
+		web:            cfg.Web,
+		maxUpload:      int64(maxMB) << 20,
+		wake:           make(chan struct{}, 1),
+		closed:         make(chan struct{}),
+		runDone:        make(chan struct{}),
+		sources:        cfg.Sources,
+		heroHTTP:       cfg.HeroHTTP,
+		heroNet:        cfg.HeroNetwork,
+		autoImport:     cfg.AutoImportHeroes,
+		screenClock:    cfg.ScreenClock,
+		screenTZ:       strings.TrimSpace(os.Getenv("TZ")),
 	}
 	if s.screenTZ == "" {
 		s.screenTZ = "Asia/Bangkok"
@@ -535,6 +540,9 @@ func (s *Service) run(ctx context.Context) {
 			if hd, hok := s.nextHeadsDeadline(); hok && hd.Before(d) {
 				d = hd
 			}
+			if ld, lok := s.nextLogoDeadline(); lok && ld.Before(d) {
+				d = ld
+			}
 			wait := time.Until(d)
 			if wait < 0 {
 				wait = 0
@@ -543,6 +551,13 @@ func (s *Service) run(ctx context.Context) {
 			timerC = timer.C
 		} else if hd, hok := s.nextHeadsDeadline(); hok {
 			wait := time.Until(hd)
+			if wait < 0 {
+				wait = 0
+			}
+			timer = time.NewTimer(wait)
+			timerC = timer.C
+		} else if ld, lok := s.nextLogoDeadline(); lok {
+			wait := time.Until(ld)
 			if wait < 0 {
 				wait = 0
 			}
@@ -566,6 +581,7 @@ func (s *Service) run(ctx context.Context) {
 		case <-timerC:
 			s.tick()
 			s.tickHeads(time.Now())
+			s.tickFrameLogo(time.Now())
 		}
 	}
 }

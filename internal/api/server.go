@@ -165,6 +165,27 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/frame/migrations", s.admin(s.handleFrameMigrations))
 	m.HandleFunc("POST /api/frame/migrations/{id}/undo", s.admin(s.handleFrameMigrationUndo))
 	m.HandleFunc("POST /api/frame/profiles/{id}/migrate", s.admin(s.handleFrameMigrateProfile))
+	m.HandleFunc("GET /api/frame/logo", s.admin(s.handleFrameLogo))
+	m.HandleFunc("PUT /api/frame/logo", s.admin(s.handleFrameLogo))
+	m.HandleFunc("POST /api/frame/logo/upload", s.admin(s.handleFrameLogoUpload))
+	m.HandleFunc("POST /api/frame/logo/show", s.admin(s.handleFrameLogoVisibility))
+	m.HandleFunc("POST /api/frame/logo/hide", s.admin(s.handleFrameLogoVisibility))
+	m.HandleFunc("POST /api/frame/logo/next", s.admin(s.handleFrameLogoNext))
+	m.HandleFunc("POST /api/frame/cameras/fit", s.admin(s.handleCameraFit))
+
+	// VDO.Ninja view-only camera feeds and on-air slot state.
+	m.HandleFunc("GET /api/cameras", s.admin(s.handleCamerasGet))
+	m.HandleFunc("POST /api/cameras/feeds/parse", s.admin(s.handleCameraParse))
+	m.HandleFunc("POST /api/cameras/feeds", s.admin(s.handleCameraFeedCreate))
+	m.HandleFunc("PATCH /api/cameras/feeds/{id}", s.admin(s.handleCameraFeedPatchRoute))
+	m.HandleFunc("DELETE /api/cameras/feeds/{id}", s.admin(s.handleCameraFeedDeleteRoute))
+	m.HandleFunc("PATCH /api/cameras/slots/{side}", s.admin(s.handleCameraSlot))
+	m.HandleFunc("POST /api/cameras/swap", s.admin(s.handleCameraSwap))
+	m.HandleFunc("POST /api/cameras/swap/reset", s.admin(s.handleCameraSwap))
+	m.HandleFunc("POST /api/cameras/show", s.admin(s.handleCameraVisibility))
+	m.HandleFunc("POST /api/cameras/hide", s.admin(s.handleCameraVisibility))
+	m.HandleFunc("POST /api/cameras/toggle", s.admin(s.handleCameraVisibility))
+	m.HandleFunc("POST /api/cameras/status", s.handleCameraStatus)
 
 	// Series control (scores, game number, best-of).
 	m.HandleFunc("POST /api/series/score", s.admin(s.handleSeriesScore))
@@ -175,6 +196,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/casters", s.handleCasters)
 	m.HandleFunc("POST /api/casters", s.admin(s.handleCasterCreate))
 	m.HandleFunc("PATCH /api/casters/settings", s.admin(s.handleCasterSettings))
+	m.HandleFunc("PATCH /api/casters/corner-tag", s.admin(s.handleCasterCornerTag))
 	m.HandleFunc("POST /api/casters/show", s.admin(s.handleCastersShow))
 	m.HandleFunc("POST /api/casters/hide", s.admin(s.handleCastersHide))
 	m.HandleFunc("PATCH /api/casters/{id}", s.admin(s.handleCasterPatch))
@@ -267,8 +289,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /display.html", s.page("display.html"))
 	m.HandleFunc("GET /loading", s.page("loading.html"))
 	m.HandleFunc("GET /loading.html", s.page("loading.html"))
-	m.HandleFunc("GET /frame", s.page("frame.html"))
-	m.HandleFunc("GET /frame.html", s.page("frame.html"))
+	m.HandleFunc("GET /frame", s.framePage)
+	m.HandleFunc("GET /frame.html", s.framePage)
 	m.HandleFunc("GET /screen", s.handleScreenPage)
 	m.HandleFunc("GET /screen.html", s.handleScreenPage)
 	m.HandleFunc("GET /screen/{mode}", s.handleScreenPage)
@@ -487,6 +509,13 @@ func (s *Server) serveFS(w http.ResponseWriter, r *http.Request, fsys fs.FS, nam
 		http.NotFound(w, r)
 		return
 	}
+	if strings.EqualFold(filepath.Ext(name), ".html") && w.Header().Get("Content-Security-Policy") == "" {
+		frameSrc := "'none'"
+		if name == "index.html" {
+			frameSrc = strings.Join(append([]string{"'self'"}, vdoFrameSources()...), " ")
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src "+frameSrc+"; object-src 'none'; base-uri 'self'")
+	}
 	b, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		http.NotFound(w, r)
@@ -681,6 +710,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		sentRev = snap.ID
 	}
+	if !write(s.svc.CameraSnapshotEvent()) {
+		return
+	}
 	flusher.Flush()
 	for {
 		select {
@@ -701,6 +733,43 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+func (s *Server) framePage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src "+strings.Join(vdoFrameSources(), " ")+"; object-src 'none'; base-uri 'self'")
+	s.serveWeb(w, r, "frame.html", "no-store")
+}
+
+func vdoFrameSources() []string {
+	hosts := []string{"https://vdo.ninja"}
+	seen := map[string]bool{"vdo.ninja": true}
+	for _, host := range strings.FieldsFunc(os.Getenv("VDO_ALLOWED_HOSTS"), func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\r' || r == '\n'
+	}) {
+		host = strings.ToLower(strings.TrimSpace(host))
+		if safeFrameHost(host) && !seen[host] {
+			hosts = append(hosts, "https://"+host)
+			seen[host] = true
+		}
+	}
+	return hosts
+}
+
+func safeFrameHost(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, part := range strings.Split(host, ".") {
+		if part == "" || len(part) > 63 || part[0] == '-' || part[len(part)-1] == '-' {
+			return false
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func writeSSE(w io.Writer, ev sse.Event) error {

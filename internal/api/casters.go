@@ -35,9 +35,12 @@ type Caster struct {
 // strip appear automatically for that many seconds whenever the game number
 // changes.
 type CasterShow struct {
-	Visible     bool  `json:"visible"`
-	HideAt      int64 `json:"hideAt,omitempty"`
-	AutoShowSec int   `json:"autoShowSec"`
+	Visible           bool   `json:"visible"`
+	HideAt            int64  `json:"hideAt,omitempty"`
+	AutoShowSec       int    `json:"autoShowSec"`
+	CornerTagCasterID string `json:"cornerTagCasterId,omitempty"`
+	CornerTagVisible  bool   `json:"cornerTagVisible"`
+	CornerTagName     string `json:"cornerTagName,omitempty"`
 }
 
 // CasterPatch is the PATCH body for a caster; nil fields are left untouched.
@@ -210,6 +213,9 @@ func (s *Service) CasterUpdate(id string, p CasterPatch) (Caster, error) {
 		c.Order = *p.Order
 	}
 	s.frame.Casters[idx] = c
+	if s.frame.CasterShow.CornerTagCasterID == c.ID {
+		s.frame.CasterShow.CornerTagName = c.Name
+	}
 	s.frameChangedLocked(true)
 	return c, nil
 }
@@ -229,6 +235,11 @@ func (s *Service) CasterDelete(id string) error {
 		return fmt.Errorf("%w: %s", ErrCasterNotFound, id)
 	}
 	s.frame.Casters = append(s.frame.Casters[:idx], s.frame.Casters[idx+1:]...)
+	if s.frame.CasterShow.CornerTagCasterID == id {
+		s.frame.CasterShow.CornerTagCasterID = ""
+		s.frame.CasterShow.CornerTagName = ""
+		s.frame.CasterShow.CornerTagVisible = false
+	}
 	if len(s.frame.Casters) == 0 {
 		s.frame.CasterShow.Visible = false
 		s.frame.CasterShow.HideAt = 0
@@ -247,6 +258,38 @@ func (s *Service) CasterSetSettings(autoShowSec int) (CasterShow, error) {
 	s.frame.CasterShow.AutoShowSec = autoShowSec
 	s.frameChangedLocked(true)
 	return s.frame.CasterShow, nil
+}
+
+// CasterSetCornerTag stores the editable mic/name tag shown in the frame's
+// red-side corner. It is independent of the caster roster strip visibility.
+func (s *Service) CasterSetCornerTag(name string, visible bool) (CasterShow, error) {
+	name = cleanCasterText(name, 40)
+	if visible && name == "" {
+		return CasterShow{}, fmt.Errorf("%w: caster corner name is required when visible", ErrBadRequest)
+	}
+	s.frameMu.Lock()
+	defer s.frameMu.Unlock()
+	s.frame.CasterShow.CornerTagCasterID = ""
+	s.frame.CasterShow.CornerTagName = name
+	s.frame.CasterShow.CornerTagVisible = visible
+	s.frameChangedLocked(true)
+	return s.frame.CasterShow, nil
+}
+
+// CasterSelectCornerTag selects one roster entry for the red-corner tag.
+func (s *Service) CasterSelectCornerTag(id string, visible bool) (CasterShow, error) {
+	s.frameMu.Lock()
+	defer s.frameMu.Unlock()
+	for i := range s.frame.Casters {
+		if s.frame.Casters[i].ID == id {
+			s.frame.CasterShow.CornerTagCasterID = id
+			s.frame.CasterShow.CornerTagName = s.frame.Casters[i].Name
+			s.frame.CasterShow.CornerTagVisible = visible
+			s.frameChangedLocked(true)
+			return s.frame.CasterShow, nil
+		}
+	}
+	return CasterShow{}, fmt.Errorf("%w: %s", ErrCasterNotFound, id)
 }
 
 // CasterShowStrip shows the casters strip live. stay=true (or seconds <= 0)

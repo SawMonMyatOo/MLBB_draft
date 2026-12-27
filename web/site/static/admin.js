@@ -48,6 +48,8 @@
   var HOTKEY_KEY = 'mlbb-draft.hotkeys';
 
   var dispPending = {};
+  var cameraAdmin = { config: null, parsed: null, editingId: '' };
+  var casterAdmin = { view: null };
 
   var heroEditing = null;
   var heroObjectUrl = null;
@@ -5990,6 +5992,540 @@ function openSyncModal() {
   }
 
   // ---------------------------------------------------------------------
+  // Camera feeds and centre logo
+  // ---------------------------------------------------------------------
+  function cameraFeedName(feed) {
+    return String(feed && feed.name || '').trim();
+  }
+
+  function renderCameraFeedOptions(feeds) {
+    var ids = ['cameraLeftFeed', 'cameraRightFeed', 'cameraTeamBlue', 'cameraTeamRed'];
+    for (var i = 0; i < ids.length; i++) {
+      var sel = $(ids[i]);
+      if (!sel) continue;
+      var old = sel.value;
+      clear(sel);
+      var first = el('option', '', ids[i].indexOf('Team') >= 0 ? 'No camera' : 'Automatic / none');
+      first.value = '';
+      sel.appendChild(first);
+      for (var k = 0; k < feeds.length; k++) {
+        var opt = el('option', '', cameraFeedName(feeds[k]) || feeds[k].id);
+        opt.value = feeds[k].id;
+        sel.appendChild(opt);
+      }
+      if (old) sel.value = old;
+    }
+  }
+
+  function renderCameraFeedList() {
+    var host = $('cameraFeedList');
+    if (!host) return;
+    clear(host);
+    var config = cameraAdmin.config || {};
+    var feeds = config.feeds || [];
+    setText($('cameraFeedCount'), feeds.length + ' / 4');
+    if (!feeds.length) {
+      host.appendChild(el('p', 'hint', 'No camera feeds configured.'));
+      return;
+    }
+    for (var i = 0; i < feeds.length; i++) {
+      (function (feed) {
+        var row = el('div', 'camera-feed-row');
+        var main = el('div', 'camera-feed-main');
+        main.appendChild(el('strong', '', cameraFeedName(feed) || 'Unnamed feed'));
+        main.appendChild(el('span', 'muted small', String(feed.host || '') + (feed.streamId ? ' / ' + feed.streamId : '') +
+          (feed.room ? ' · room ' + feed.room : '')));
+        var status = feed.status && feed.status.state ? feed.status.state : 'unknown';
+        main.appendChild(el('span', 'camera-feed-status', status));
+        var actions = el('div', 'camera-feed-actions');
+        var edit = el('button', 'btn btn-ghost btn-sm', 'Edit');
+        edit.type = 'button';
+        edit.addEventListener('click', function () {
+          cameraAdmin.editingId = feed.id;
+          cameraAdmin.parsed = null;
+          stopCameraPreview('Paste the feed link again, then validate or update.');
+          setVal($('cameraFeedName'), cameraFeedName(feed));
+          setVal($('cameraFeedLink'), '');
+          setVal($('cameraFeedRoom'), feed.room || 'view');
+          setText($('cameraParseStatus'), 'Paste the feed link again, then validate or update.');
+          $('cameraFeedLink').focus();
+        });
+        var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+        del.type = 'button';
+        del.addEventListener('click', function () {
+          if (!window.confirm('Delete this camera feed?')) return;
+          api('DELETE', '/api/cameras/feeds/' + encodeURIComponent(feed.id), null).catch(function (err) {
+            if (err && err.code === 'FEED_IN_USE') {
+              if (window.confirm('This feed is in use. Remove it anyway?')) {
+                api('DELETE', '/api/cameras/feeds/' + encodeURIComponent(feed.id) + '?force=true', null).then(loadCameraAdmin).catch(fail);
+              }
+            } else fail(err);
+          }).then(function () { return loadCameraAdmin(); }).catch(fail);
+        });
+        actions.appendChild(edit); actions.appendChild(del);
+        row.appendChild(main); row.appendChild(actions); host.appendChild(row);
+      })(feeds[i]);
+    }
+  }
+
+  function applyCameraConfig(config) {
+    cameraAdmin.config = config || {};
+    var feeds = cameraAdmin.config.feeds || [];
+    renderCameraFeedOptions(feeds);
+    if (store && store.state) {
+      var blue = store.state.blue || {}, red = store.state.red || {};
+      setVal($('cameraTeamBlue'), blue.cameraFeedId || '');
+      setVal($('cameraTeamRed'), red.cameraFeedId || '');
+    }
+    var slots = cameraAdmin.config.slots || {};
+    var left = slots.left || {}, right = slots.right || {};
+    setVal($('cameraLeftBinding'), left.bindingMode || 'followTeam');
+    setVal($('cameraLeftFeed'), left.feedId || '');
+    setVal($('cameraRightBinding'), right.bindingMode || 'followTeam');
+    setVal($('cameraRightFeed'), right.feedId || '');
+    var ls = left.style || {}, rs = right.style || {};
+    setVal($('cameraStylePreset'), ls.preset || 'esports');
+    setVal($('cameraStyleAspect'), ls.aspect || '16:9');
+    setVal($('cameraStyleFit'), ls.fit || 'cover');
+    if ($('cameraStyleMirror')) $('cameraStyleMirror').checked = !!ls.mirror;
+    var visible = cameraAdmin.config.visible || {};
+    setText($('cameraStatusText'), 'Left: ' + (visible.left ? 'shown' : 'hidden') + ' · Right: ' + (visible.right ? 'shown' : 'hidden') +
+      ' · Swapped: ' + (cameraAdmin.config.swapped ? 'yes' : 'no'));
+    renderCameraFeedList();
+  }
+
+  function loadCameraAdmin() {
+    return api('GET', '/api/cameras').then(applyCameraConfig).catch(function (err) {
+      setText($('cameraStatusText'), 'Camera API unavailable: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function updateCameraPreviewSettings() {
+    var wrap = $('cameraPreviewWrap');
+    if (!wrap) return;
+    var parts = String(($('cameraPreviewAspect') || {}).value || '16:9').split(':');
+    var width = Number(parts[0]), height = Number(parts[1]);
+    if (!(width > 0) || !(height > 0)) { width = 16; height = 9; }
+    wrap.style.aspectRatio = width + ' / ' + height;
+    wrap.classList.toggle('mirror', !!(($('cameraPreviewMirror') || {}).checked));
+  }
+
+  function stopCameraPreview(message) {
+    var iframe = $('cameraFeedPreview'), wrap = $('cameraPreviewWrap'), button = $('btnCameraPreview');
+    if (iframe) iframe.removeAttribute('src');
+    if (wrap) wrap.hidden = true;
+    if (button) {
+      button.textContent = 'Start preview';
+      button.disabled = !cameraViewerURL();
+    }
+    setText($('cameraPreviewStatus'), message || 'Validate a link before starting a muted preview.');
+  }
+
+  function cameraViewerURL() {
+    if (!cameraAdmin.parsed || !cameraAdmin.parsed.iframeUrl) return '';
+    try {
+      var url = new URL(cameraAdmin.parsed.iframeUrl, window.location.href);
+      var expectedHost = String(cameraAdmin.parsed.host || 'vdo.ninja').toLowerCase();
+      if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== expectedHost || !url.searchParams.get('view')) return '';
+      return url.href;
+    } catch (ignore) {
+      return '';
+    }
+  }
+
+  function updateCameraViewerLink() {
+    var openViewer = $('btnCameraOpenViewer');
+    var viewerURL = cameraViewerURL();
+    if (openViewer) {
+      openViewer.hidden = !viewerURL;
+      if (viewerURL) openViewer.href = viewerURL;
+      else openViewer.removeAttribute('href');
+    }
+    return viewerURL;
+  }
+
+  function startCameraPreview() {
+    var wrap = $('cameraPreviewWrap'), iframe = $('cameraFeedPreview'), button = $('btnCameraPreview');
+    var viewerURL = cameraViewerURL();
+    if (!viewerURL || !wrap || !iframe || !button) {
+      stopCameraPreview('Validate a VDO.Ninja link first.');
+      return;
+    }
+    if (!wrap.hidden) return;
+    updateCameraPreviewSettings();
+    iframe.src = viewerURL;
+    wrap.hidden = false;
+    button.textContent = 'Stop preview';
+    button.disabled = false;
+    setText($('cameraPreviewStatus'), 'Muted preview opened. The camera must be actively publishing with this stream ID.');
+  }
+
+  function toggleCameraPreview() {
+    var wrap = $('cameraPreviewWrap');
+    if (wrap && !wrap.hidden) {
+      stopCameraPreview('Preview stopped.');
+      return;
+    }
+    startCameraPreview();
+  }
+
+  function cameraPreviewMessage(ev) {
+    var iframe = $('cameraFeedPreview'), wrap = $('cameraPreviewWrap');
+    if (!iframe || !wrap || wrap.hidden || !iframe.src || ev.source !== iframe.contentWindow) return;
+    try {
+      if (ev.origin !== new URL(iframe.src).origin) return;
+    } catch (ignore) {
+      return;
+    }
+    var data = ev.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (ignoreJSON) { return; }
+    }
+    if (!data || data.action !== 'view-connection' || !data.UUID) return;
+    setText($('cameraPreviewStatus'), data.value
+      ? 'Camera connected. If the image is still blank, check the publisher camera and permissions.'
+      : 'No camera is currently connected. Start publishing with this stream ID.');
+  }
+
+  function parseCameraLink() {
+    var link = String($('cameraFeedLink').value || '').trim();
+    var name = String($('cameraFeedName').value || '').trim();
+    var room = String($('cameraFeedRoom').value || '').trim();
+    if (!link) { setText($('cameraParseStatus'), 'Enter a VDO.Ninja link first.'); return; }
+    cameraAdmin.parsed = null;
+    updateCameraViewerLink();
+    stopCameraPreview('Validating link…');
+    setText($('cameraParseStatus'), 'Validating…');
+    api('POST', '/api/cameras/feeds/parse', { name: name, link: link, room: room }).then(function (data) {
+      cameraAdmin.parsed = data;
+      var previewButton = $('btnCameraPreview');
+      var viewerURL = updateCameraViewerLink();
+      if (previewButton) previewButton.disabled = !viewerURL;
+      setText($('cameraParseStatus'), 'Valid link' + (data && data.host ? ' · ' + data.host : '') +
+        (data && data.warnings && data.warnings.length ? ' · ' + data.warnings.join(', ') : '.'));
+      startCameraPreview();
+      toast('Camera link validated', 'ok');
+    }).catch(function (err) {
+      cameraAdmin.parsed = null;
+      updateCameraViewerLink();
+      stopCameraPreview('Validate a link before starting a muted preview.');
+      setText($('cameraParseStatus'), 'Invalid link: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function saveCameraFeed() {
+    var link = String($('cameraFeedLink').value || '').trim();
+    var name = String($('cameraFeedName').value || '').trim();
+    var room = String($('cameraFeedRoom').value || '').trim();
+    if (!link) { fail(new Error('Enter a VDO.Ninja link.')); return; }
+    if (!name) { fail(new Error('Enter a feed name.')); return; }
+    var editing = !!cameraAdmin.editingId;
+    var method = editing ? 'PATCH' : 'POST';
+    var path = editing ? '/api/cameras/feeds/' + encodeURIComponent(cameraAdmin.editingId) : '/api/cameras/feeds';
+    api(method, path, { name: name, link: link, room: room }).then(function () {
+      cameraAdmin.editingId = '';
+      cameraAdmin.parsed = null;
+      updateCameraViewerLink();
+      stopCameraPreview('Feed saved. Validate another link to preview it.');
+      setVal($('cameraFeedName'), '');
+      setVal($('cameraFeedLink'), '');
+      setVal($('cameraFeedRoom'), 'view');
+      setText($('cameraParseStatus'), 'Feed saved.');
+      toast(editing ? 'Camera feed updated' : 'Camera feed saved', 'ok');
+      return loadCameraAdmin();
+    }).catch(fail);
+  }
+
+  function saveCameraSlots() {
+    var left = { bindingMode: $('cameraLeftBinding').value, feedId: $('cameraLeftFeed').value };
+    var right = { bindingMode: $('cameraRightBinding').value, feedId: $('cameraRightFeed').value };
+    Promise.all([
+      api('PATCH', '/api/cameras/slots/left', left),
+      api('PATCH', '/api/cameras/slots/right', right),
+      api('PATCH', '/api/teams/blue', { cameraFeedId: $('cameraTeamBlue').value }),
+      api('PATCH', '/api/teams/red', { cameraFeedId: $('cameraTeamRed').value })
+    ]).then(function () {
+      toast('Camera slots and team assignments saved', 'ok');
+      return loadCameraAdmin();
+    }).catch(fail);
+  }
+
+  function cameraStylePayload() {
+    return { preset: $('cameraStylePreset').value, aspect: $('cameraStyleAspect').value, fit: $('cameraStyleFit').value,
+      focalX: 0.5, focalY: 0.5, zoom: 1, mirror: !!$('cameraStyleMirror').checked,
+      borderWidth: 3, borderColor: 'side', chamfer: 12, glow: 0.3, shadow: false,
+      background: '#111318', labelMode: 'none', onNoSignal: 'placeholder', connectWhen: 'always' };
+  }
+
+  function saveCameraStyle(side) {
+    api('PATCH', '/api/cameras/slots/' + side, { style: cameraStylePayload() }).then(function () {
+      toast(sideTitle(side) + ' camera style saved', 'ok');
+      return loadCameraAdmin();
+    }).catch(fail);
+  }
+
+  function fitCameraSlot(side) {
+    var aspect = $('cameraFitAspect') ? $('cameraFitAspect').value : '16:9';
+    api('POST', '/api/frame/cameras/fit', { elementId: side === 'left' ? 'camera.blue' : 'camera.red', aspect: aspect })
+      .then(function (data) {
+        toast((sideTitle(side)) + ' camera fitted to free area', 'ok');
+        if (data && data.warnings && data.warnings.length) toast(data.warnings.join(', '), 'warn');
+      }).catch(fail);
+  }
+
+  function cameraVisibility(path, sides) {
+    api('POST', path, { sides: sides }).then(loadCameraAdmin).catch(fail);
+  }
+
+  function logoPayloadFromDOM() {
+    var p = {
+      visible: !!$('frameLogoVisible').checked,
+      mode: $('frameLogoMode') ? $('frameLogoMode').value : 'single',
+      intervalSec: clampInt($('frameLogoInterval') ? $('frameLogoInterval').value : 8, 3, 60, 8),
+      activeIndex: clampInt($('frameLogoActive') ? $('frameLogoActive').value : 0, 0, 3, 0),
+      fit: $('frameLogoFit') ? $('frameLogoFit').value : 'contain',
+      plate: !!($('frameLogoPlate') && $('frameLogoPlate').checked),
+      shadow: !!($('frameLogoShadow') && $('frameLogoShadow').checked)
+    };
+    var fields = [
+      ['x', 'frameLogoX'], ['y', 'frameLogoY'], ['w', 'frameLogoW'], ['h', 'frameLogoH'], ['opacity', 'frameLogoOpacity']
+    ];
+    for (var i = 0; i < fields.length; i++) {
+      var node = $(fields[i][1]);
+      if (!node) continue;
+      var value = Number(node.value);
+      if (isFinite(value)) p[fields[i][0]] = value;
+    }
+    if ($('frameLogoPlateTone')) p.plateTone = String($('frameLogoPlateTone').value || '').trim();
+    return p;
+  }
+
+  function applyLogoConfig(data) {
+    data = data || {};
+    var logo = data.logo || data.config || data;
+    var state = logo.logos || logo;
+    var element = logo.element || {};
+    var visible = state.visible;
+    if (visible === undefined && typeof logo.visible === 'boolean') visible = logo.visible;
+    if ($('frameLogoVisible')) $('frameLogoVisible').checked = !!visible;
+    if (state.mode) setVal($('frameLogoMode'), state.mode);
+    if (state.intervalSec !== undefined) setVal($('frameLogoInterval'), state.intervalSec);
+    if (state.activeIndex !== undefined) setVal($('frameLogoActive'), state.activeIndex);
+    if (element.x !== undefined) setVal($('frameLogoX'), element.x);
+    if (element.y !== undefined) setVal($('frameLogoY'), element.y);
+    if (element.w !== undefined) setVal($('frameLogoW'), element.w);
+    if (element.h !== undefined) setVal($('frameLogoH'), element.h);
+    if (element.opacity !== undefined) setVal($('frameLogoOpacity'), element.opacity);
+    var props = element.props || {};
+    if (props.fit) setVal($('frameLogoFit'), props.fit);
+    if (props.plate !== undefined && $('frameLogoPlate')) $('frameLogoPlate').checked = !!props.plate;
+    if (props.plateTone) setVal($('frameLogoPlateTone'), props.plateTone);
+    if (props.shadow !== undefined && $('frameLogoShadow')) $('frameLogoShadow').checked = !!props.shadow;
+    var items = logo.items || [];
+    var activeSelect = $('frameLogoActive');
+    if (activeSelect) {
+      var active = state.activeIndex || 0;
+      clear(activeSelect);
+      if (!items.length) activeSelect.appendChild(el('option', '', 'No uploaded logos'));
+      for (var i = 0; i < items.length; i++) {
+        var opt = el('option', '', items[i].name || 'Logo ' + (i + 1));
+        opt.value = String(i);
+        activeSelect.appendChild(opt);
+      }
+      activeSelect.value = String(active);
+    }
+    var activeItem = items[state.activeIndex || 0] || null;
+    var url = (activeItem && activeItem.url) || logo.url || logo.path || logo.src || data.url || '';
+    var preview = $('frameLogoPreview');
+    if (preview) {
+      if (url) { preview.hidden = false; preview.src = url; } else preview.hidden = true;
+    }
+    setText($('frameLogoStatusBadge'), visible ? 'VISIBLE' : 'HIDDEN');
+    setText($('frameLogoStatus'), url ? 'Logo loaded.' : 'Logo configuration loaded; no logo image is set.');
+  }
+
+  function loadFrameLogo() {
+    return api('GET', '/api/frame/logo').then(applyLogoConfig).catch(function (err) {
+      setText($('frameLogoStatusBadge'), 'UNAVAILABLE');
+      setText($('frameLogoStatus'), 'Centre-logo API unavailable: ' + ((err && err.message) || 'Request failed'));
+    });
+  }
+
+  function renderCasterAdminList() {
+    var view = casterAdmin.view || {}, show = view.show || {}, list = view.casters || [];
+    var host = $('frameCasterList');
+    clear(host);
+    if (!list.length) {
+      host.appendChild(el('div', 'empty-state', 'No caster names yet. Add one above.'));
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (caster) {
+        var row = el('div', 'caster-admin-row');
+        var pick = el('input');
+        pick.type = 'radio'; pick.name = 'frameCasterTagSelected'; pick.value = caster.id;
+        pick.checked = caster.id === show.cornerTagCasterId;
+        pick.setAttribute('aria-label', 'Select ' + caster.name);
+        pick.addEventListener('change', function () {
+          if (pick.checked) selectCasterCornerTag(caster.id);
+        });
+        var name = el('input', 'inp inp-sm caster-admin-name');
+        name.type = 'text'; name.maxLength = 40; name.value = caster.name || '';
+        name.setAttribute('data-caster-id', caster.id);
+        name.setAttribute('aria-label', 'Caster name');
+        var remove = el('button', 'btn btn-danger btn-sm', 'Remove');
+        remove.type = 'button'; remove.setAttribute('aria-label', 'Remove ' + caster.name);
+        remove.addEventListener('click', function () { deleteCasterName(caster); });
+        row.appendChild(pick); row.appendChild(name); row.appendChild(remove);
+        host.appendChild(row);
+      })(list[i]);
+    }
+    var add = $('btnFrameCasterAdd');
+    if (add) add.disabled = list.length >= (view.max || 6);
+    syncCasterAdminState(show);
+  }
+
+  function syncCasterAdminState(show) {
+    show = show || {};
+    if ($('frameCasterTagVisible')) $('frameCasterTagVisible').checked = show.cornerTagVisible === true;
+    var host = $('frameCasterList');
+    var radios = host ? host.querySelectorAll('input[name="frameCasterTagSelected"]') : [];
+    for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === show.cornerTagCasterId;
+    setText($('frameCasterTagBadge'), show.cornerTagVisible ? 'VISIBLE' : 'HIDDEN');
+    setText($('frameCasterTagStatus'), show.cornerTagVisible
+      ? 'Caster tag is showing: ' + (show.cornerTagName || 'selected caster')
+      : (show.cornerTagCasterId ? 'Selected: ' + (show.cornerTagName || 'caster') + ' · tag hidden.' : 'Caster tag is hidden.'));
+  }
+
+  function applyCasterCornerTag(data) {
+    if (data && Array.isArray(data.casters)) {
+      casterAdmin.view = data;
+      renderCasterAdminList();
+    } else {
+      casterAdmin.view = casterAdmin.view || {};
+      if (data && data.show) casterAdmin.view.show = data.show;
+      syncCasterAdminState(casterAdmin.view.show);
+    }
+  }
+
+  function loadCasterCornerTag() {
+    return api('GET', '/api/casters').then(importLegacyCasterTag).then(function (data) {
+      applyCasterCornerTag(data);
+    }).catch(function (err) {
+      setText($('frameCasterTagBadge'), 'UNAVAILABLE');
+      setText($('frameCasterTagStatus'), 'Caster settings unavailable: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function importLegacyCasterTag(view) {
+    var show = view && view.show || {}, list = view && view.casters || [];
+    if (!show.cornerTagName || show.cornerTagCasterId) return Promise.resolve(view);
+    var existing = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === show.cornerTagName) { existing = list[i]; break; }
+    }
+    if (existing) {
+      return api('PATCH', '/api/casters/corner-tag', {
+        casterId: existing.id, visible: show.cornerTagVisible === true
+      }).then(function () { return api('GET', '/api/casters'); });
+    }
+    if (list.length >= (view.max || 6)) return Promise.resolve(view);
+    return api('POST', '/api/casters', { name: show.cornerTagName, visible: false }).then(function (created) {
+      return api('PATCH', '/api/casters/corner-tag', {
+        casterId: created.caster.id, visible: show.cornerTagVisible === true
+      });
+    }).then(function () { return api('GET', '/api/casters'); });
+  }
+
+  function selectCasterCornerTag(id) {
+    var show = (casterAdmin.view && casterAdmin.view.show) || {};
+    api('PATCH', '/api/casters/corner-tag', {
+      casterId: id, visible: show.cornerTagVisible === true
+    }).then(function (data) {
+      applyCasterCornerTag(data);
+    }).catch(fail);
+  }
+
+  function addCasterName() {
+    var input = $('frameCasterNewName');
+    var name = String(input && input.value || '').trim();
+    if (!name) { fail(new Error('Enter a caster name first.')); return; }
+    api('POST', '/api/casters', { name: name, visible: false }).then(function () {
+      if (input) input.value = '';
+      toast('Caster name added', 'ok');
+      return loadCasterCornerTag();
+    }).catch(fail);
+  }
+
+  function saveCasterNames() {
+    var host = $('frameCasterList');
+    var inputs = host ? host.querySelectorAll('[data-caster-id]') : [];
+    var updates = [];
+    for (var i = 0; i < inputs.length; i++) {
+      var name = String(inputs[i].value || '').trim();
+      if (!name) { fail(new Error('Caster names cannot be empty.')); return; }
+      updates.push(api('PATCH', '/api/casters/' + encodeURIComponent(inputs[i].getAttribute('data-caster-id')), { name: name }));
+    }
+    Promise.all(updates).then(function () {
+      toast('Caster names saved', 'ok');
+      return loadCasterCornerTag();
+    }).catch(fail);
+  }
+
+  function deleteCasterName(caster) {
+    if (!window.confirm('Remove caster "' + caster.name + '"?')) return;
+    api('DELETE', '/api/casters/' + encodeURIComponent(caster.id)).then(function () {
+      toast('Caster name removed', 'ok');
+      return loadCasterCornerTag();
+    }).catch(fail);
+  }
+
+  function saveCasterCornerTag() {
+    var show = (casterAdmin.view && casterAdmin.view.show) || {};
+    var visible = !!$('frameCasterTagVisible').checked;
+    var selectedID = show.cornerTagCasterId || '';
+    if (visible && !selectedID && !show.cornerTagName) {
+      fail(new Error('Select a caster before showing the name tag.'));
+      return;
+    }
+    var body = selectedID
+      ? { casterId: selectedID, visible: visible }
+      : { name: show.cornerTagName || '', visible: visible };
+    api('PATCH', '/api/casters/corner-tag', body).then(function (data) {
+      applyCasterCornerTag(data);
+      toast(visible ? 'Caster name tag shown' : 'Caster name tag hidden', 'ok');
+    }).catch(fail);
+  }
+
+  function saveFrameLogo() {
+    api('PUT', '/api/frame/logo', logoPayloadFromDOM()).then(function (data) {
+      applyLogoConfig(data);
+      toast('Centre logo configuration saved', 'ok');
+    }).catch(fail);
+  }
+
+  function uploadFrameLogo() {
+    var input = $('frameLogoFile');
+    if (!input || !input.files || !input.files.length) { fail(new Error('Choose a logo image first.')); return; }
+    var fd = new FormData();
+    fd.append('file', input.files[0]);
+    api('POST', '/api/frame/logo/upload', fd).then(function (data) {
+      applyLogoConfig(data);
+      if (data && data.stored) setText($('frameLogoStatus'), data.stored);
+      toast('Centre logo uploaded', 'ok');
+    }).catch(fail);
+  }
+
+  function frameLogoAction(path, label) {
+    api('POST', path, {}).then(function (data) {
+      applyLogoConfig(data);
+      toast(label, 'ok');
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------------
   // Event wiring
   // ---------------------------------------------------------------------
   function on(id, evt, fn) {
@@ -6015,6 +6551,51 @@ function openSyncModal() {
     });
 
     on('btnLogout', 'click', logout);
+
+    on('btnCameraParse', 'click', parseCameraLink);
+    on('btnCameraPreview', 'click', toggleCameraPreview);
+    on('cameraPreviewAspect', 'change', updateCameraPreviewSettings);
+    on('cameraPreviewMirror', 'change', updateCameraPreviewSettings);
+    on('cameraFeedPreview', 'load', function () {
+      if ($('cameraPreviewWrap') && !$('cameraPreviewWrap').hidden) {
+        setText($('cameraPreviewStatus'), 'VDO.Ninja viewer loaded. Waiting for the camera to connect…');
+      }
+    });
+    window.addEventListener('message', cameraPreviewMessage);
+    on('cameraFeedLink', 'input', function () {
+      cameraAdmin.parsed = null;
+      updateCameraViewerLink();
+      stopCameraPreview();
+    });
+    on('cameraFeedRoom', 'input', function () {
+      cameraAdmin.parsed = null;
+      updateCameraViewerLink();
+      stopCameraPreview();
+    });
+    on('btnCameraAdd', 'click', saveCameraFeed);
+    on('btnCameraSaveSlots', 'click', saveCameraSlots);
+    on('btnCameraSaveStyleLeft', 'click', function () { saveCameraStyle('left'); });
+    on('btnCameraSaveStyleRight', 'click', function () { saveCameraStyle('right'); });
+    on('btnCameraShowLeft', 'click', function () { cameraVisibility('/api/cameras/show', ['left']); });
+    on('btnCameraHideLeft', 'click', function () { cameraVisibility('/api/cameras/hide', ['left']); });
+    on('btnCameraShowRight', 'click', function () { cameraVisibility('/api/cameras/show', ['right']); });
+    on('btnCameraHideRight', 'click', function () { cameraVisibility('/api/cameras/hide', ['right']); });
+    on('btnCameraToggleBoth', 'click', function () { cameraVisibility('/api/cameras/toggle', ['left', 'right']); });
+    on('btnCameraSwap', 'click', function () { api('POST', '/api/cameras/swap', {}).then(loadCameraAdmin).catch(fail); });
+    on('btnCameraResetSwap', 'click', function () { api('POST', '/api/cameras/swap/reset', {}).then(loadCameraAdmin).catch(fail); });
+    on('btnCameraFitLeft', 'click', function () { fitCameraSlot('left'); });
+    on('btnCameraFitRight', 'click', function () { fitCameraSlot('right'); });
+    on('btnFrameLogoUpload', 'click', uploadFrameLogo);
+    on('btnFrameCasterAdd', 'click', addCasterName);
+    on('btnFrameCasterNamesSave', 'click', saveCasterNames);
+    on('btnFrameCasterTagSave', 'click', saveCasterCornerTag);
+    on('frameCasterNewName', 'keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); addCasterName(); }
+    });
+    on('btnFrameLogoSave', 'click', saveFrameLogo);
+    on('btnFrameLogoShow', 'click', function () { frameLogoAction('/api/frame/logo/show', 'Centre logo shown'); });
+    on('btnFrameLogoHide', 'click', function () { frameLogoAction('/api/frame/logo/hide', 'Centre logo hidden'); });
+    on('btnFrameLogoNext', 'click', function () { frameLogoAction('/api/frame/logo/next', 'Centre logo advanced'); });
 
     // --- Draft control ---
     on('btnStart', 'click', function () {
@@ -7445,6 +8026,7 @@ function openSyncModal() {
       }
       renderHeadsLive();
     });
+    store.on('cameras', function () { loadCameraAdmin(); });
     store.on('toast', onServerToast);
     store.on('connection', onConnection);
     store.on('screen', function (p) { applyScreenPayload(p); });
@@ -7459,6 +8041,9 @@ function openSyncModal() {
     renderDisplayUrls();
     refreshButtons();
     loadFrameEditor();
+    loadCameraAdmin();
+    loadCasterCornerTag();
+    loadFrameLogo();
     loadScreenAdmin();
     // Web fonts can land after the first paint and change every text width;
     // re-render once they are ready so labels and tiles are never laid out

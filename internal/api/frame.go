@@ -26,6 +26,8 @@ type frameState struct {
 	Casters     []Caster                 `json:"casters"`
 	CasterShow  CasterShow               `json:"casterShow"`
 	Heads       HeadsState               `json:"heads"`
+	Cameras     CameraState              `json:"cameras"`
+	Logos       FrameLogoState           `json:"logos"`
 	// SkipMigration holds profile ids whose migration was explicitly undone by
 	// an operator. They stay on schema v1 until "Migrate" is run again.
 	SkipMigration map[string]bool `json:"skipMigration,omitempty"`
@@ -77,9 +79,10 @@ func (s *Service) loadFrameState() error {
 	migrated := false
 	for i := range fs.Profiles {
 		if fs.SkipMigration[fs.Profiles[i].ID] {
-			if fs.Profiles[i].SchemaVersion == frame.V1SchemaVersion {
+			switch fs.Profiles[i].SchemaVersion {
+			case frame.V1SchemaVersion:
 				fs.Profiles[i] = frame.NormalizeV1(fs.Profiles[i])
-			} else {
+			case frame.PreviousSchemaVersion:
 				fs.Profiles[i] = frame.NormalizeV2(fs.Profiles[i])
 			}
 			continue
@@ -94,9 +97,10 @@ func (s *Service) loadFrameState() error {
 	}
 	for id, w := range fs.Working {
 		if fs.SkipMigration[id] {
-			if w.SchemaVersion == frame.V1SchemaVersion {
+			switch w.SchemaVersion {
+			case frame.V1SchemaVersion:
 				fs.Working[id] = frame.NormalizeV1(w)
-			} else {
+			case frame.PreviousSchemaVersion:
 				fs.Working[id] = frame.NormalizeV2(w)
 			}
 			continue
@@ -111,7 +115,7 @@ func (s *Service) loadFrameState() error {
 	// corrupt frame.json can never take the server down.
 	valid := fs.Profiles[:0]
 	for _, p := range fs.Profiles {
-		if err := frame.Validate(p); err != nil {
+		if err := frame.Validate(p); err != nil || validateCameraZones(p) != nil {
 			migrated = true
 			continue
 		}
@@ -137,6 +141,8 @@ func (s *Service) loadFrameState() error {
 	if fs.Casters == nil {
 		fs.Casters = []Caster{}
 	}
+	fs.Cameras = normalizeCameraState(fs.Cameras)
+	fs.Logos = normalizeFrameLogoState(fs.Logos)
 	if fs.CasterShow.AutoShowSec < 0 {
 		fs.CasterShow.AutoShowSec = 0
 	}
@@ -227,6 +233,8 @@ func (s *Service) FrameMigrationBackups() []FrameMigrationBackup {
 		name := ent.Name()
 		var id string
 		switch {
+		case strings.HasSuffix(name, ".v3.json"):
+			id = strings.TrimSuffix(name, ".v3.json")
 		case strings.HasSuffix(name, ".v2.json"):
 			id = strings.TrimSuffix(name, ".v2.json")
 		case strings.HasSuffix(name, ".v1.json"):
@@ -262,18 +270,18 @@ func (s *Service) FrameMigrationBackups() []FrameMigrationBackup {
 	return out
 }
 
-// FrameUndoMigration restores a stored <id>.v1.json backup as the live
-// profile on schema v1 and prevents automatic re-migration until Migrate.
+// FrameUndoMigration restores the newest versioned profile backup and prevents
+// automatic re-migration until the operator explicitly chooses Migrate.
 func (s *Service) FrameUndoMigration(id string) (frame.Profile, error) {
 	s.frameMu.Lock()
 	defer s.frameMu.Unlock()
 	if safeFilename(id) == "" || safeFilename(id) == "profile" {
 		return frame.Profile{}, fmt.Errorf("%w: migration backup %s", ErrProfileNotFound, id)
 	}
-	// Prefer the most recent backup (v2), then the v1 backup.
+	// Prefer the most recent backup, then progressively older versions.
 	var b []byte
 	var err error
-	for _, name := range []string{safeFilename(id) + ".v2.json", safeFilename(id) + ".v1.json"} {
+	for _, name := range []string{safeFilename(id) + ".v3.json", safeFilename(id) + ".v2.json", safeFilename(id) + ".v1.json"} {
 		b, err = os.ReadFile(filepath.Join(s.st.Dir(), name))
 		if err == nil {
 			break
@@ -290,15 +298,18 @@ func (s *Service) FrameUndoMigration(id string) (frame.Profile, error) {
 		return frame.Profile{}, fmt.Errorf("%w: corrupt backup", frame.ErrInvalid)
 	}
 	p.ID = id
-	if p.SchemaVersion <= 0 || p.SchemaVersion > frame.PreviousSchemaVersion {
+	if p.SchemaVersion <= 0 || p.SchemaVersion >= frame.SchemaVersion {
 		p.SchemaVersion = frame.PreviousSchemaVersion
 	}
 	if p.SchemaVersion == frame.V1SchemaVersion {
 		p = frame.NormalizeV1(p)
-	} else {
+	} else if p.SchemaVersion == frame.PreviousSchemaVersion {
 		p = frame.NormalizeV2(p)
 	}
 	if err := frame.Validate(p); err != nil {
+		return frame.Profile{}, err
+	}
+	if err := validateCameraZones(p); err != nil {
 		return frame.Profile{}, err
 	}
 	i := s.frame.findProfile(id)
@@ -337,6 +348,9 @@ func (s *Service) FrameMigrateProfile(id string) (frame.Profile, error) {
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
+	if err := validateCameraZones(p); err != nil {
+		return frame.Profile{}, err
+	}
 	s.frame.Profiles[i] = p
 	delete(s.frame.SkipMigration, id)
 	delete(s.frame.Working, id)
@@ -372,6 +386,17 @@ func (s *Service) FrameAnalyzeCapture(req frame.AnalyzeRequest) (frame.Calibrati
 func (s *Service) framePayloadLocked() map[string]any {
 	now := time.Now()
 	p := s.frame.Profiles[s.frame.findProfile(s.frame.ActiveID)].Clone()
+	logos := normalizeFrameLogoState(s.frame.Logos)
+	for i := range p.Branding {
+		if p.Branding[i].Key == "logo.center" && len(logos.Items) > 0 {
+			p.Branding[i].MediaID = logos.Items[logos.ActiveIndex]
+		}
+	}
+	for i := range p.Elements {
+		if p.Elements[i].ID == "logo.center" {
+			p.Elements[i].Visible = logos.Visible
+		}
+	}
 	media := map[string]FrameMediaRef{}
 	resolve := func(id string) {
 		id = strings.TrimSpace(id)
@@ -404,6 +429,8 @@ func (s *Service) framePayloadLocked() map[string]any {
 		"casters":     shown,
 		"casterShow":  show,
 		"heads":       s.headsPayloadLocked(now),
+		"cameras":     s.cameraOverlayLocked(),
+		"logos":       logos,
 		"lineups":     LineupsView(st),
 		"heroBadge":   st.Settings.ShowHeroBadge,
 	}
@@ -523,6 +550,9 @@ func (s *Service) FrameNewProfile() (frame.Profile, error) {
 	if err := frame.Validate(p); err != nil {
 		return frame.Profile{}, err
 	}
+	if err := validateCameraZones(p); err != nil {
+		return frame.Profile{}, err
+	}
 	s.frame.Profiles = append(s.frame.Profiles, p.Clone())
 	s.frameChangedLocked(false)
 	return p.Clone(), nil
@@ -584,6 +614,9 @@ func (s *Service) FrameUpdateProfile(id string, p frame.Profile) (frame.Profile,
 	frame.SyncCoverTargets(&p)
 	frame.ResolveContrast(&p)
 	if err := frame.Validate(p); err != nil {
+		return frame.Profile{}, err
+	}
+	if err := validateCameraZones(p); err != nil {
 		return frame.Profile{}, err
 	}
 	p.UpdatedAt = time.Now().UnixMilli()
@@ -730,6 +763,9 @@ func (s *Service) FramePutWorking(p frame.Profile) (int64, error) {
 	if err := frame.Validate(p); err != nil {
 		return s.frame.Rev, err
 	}
+	if err := validateCameraZones(p); err != nil {
+		return s.frame.Rev, err
+	}
 	if v := frame.ValidateHUDCover(p); len(v) > 0 {
 		return s.frame.Rev, &frame.HUDCoverError{Violations: v}
 	}
@@ -766,6 +802,9 @@ func (s *Service) FramePublish(id string) (map[string]any, error) {
 	frame.SyncCoverTargets(&w)
 	frame.ResolveContrast(&w)
 	if err := frame.Validate(w); err != nil {
+		return nil, err
+	}
+	if err := validateCameraZones(w); err != nil {
 		return nil, err
 	}
 	if v := frame.ValidateHUDCover(w); len(v) > 0 {
@@ -848,14 +887,22 @@ func (s *Service) casterShowActiveLocked(now time.Time) bool {
 
 // CasterShowView is the public "show casters" state sent to overlays.
 type CasterShowView struct {
-	Visible     bool  `json:"visible"`
-	HideAt      int64 `json:"hideAt,omitempty"`
-	AutoShowSec int   `json:"autoShowSec"`
+	Visible           bool   `json:"visible"`
+	HideAt            int64  `json:"hideAt,omitempty"`
+	AutoShowSec       int    `json:"autoShowSec"`
+	CornerTagCasterID string `json:"cornerTagCasterId,omitempty"`
+	CornerTagVisible  bool   `json:"cornerTagVisible"`
+	CornerTagName     string `json:"cornerTagName,omitempty"`
 }
 
 func (s *Service) publicCasterShowLocked(now time.Time, anyShown bool) CasterShowView {
 	active := s.casterShowActiveLocked(now)
-	v := CasterShowView{Visible: active && anyShown, AutoShowSec: s.frame.CasterShow.AutoShowSec}
+	v := CasterShowView{
+		Visible: active && anyShown, AutoShowSec: s.frame.CasterShow.AutoShowSec,
+		CornerTagCasterID: s.frame.CasterShow.CornerTagCasterID,
+		CornerTagVisible:  s.frame.CasterShow.CornerTagVisible,
+		CornerTagName:     s.frame.CasterShow.CornerTagName,
+	}
 	if active && anyShown {
 		v.HideAt = s.frame.CasterShow.HideAt
 	}

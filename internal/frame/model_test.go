@@ -180,8 +180,8 @@ func validTable(t *testing.T) []struct {
 		{"game plate bad shape", func(p *Profile) { elByID(t, p, "gamePlate").Props["shape"] = "hex" }, false},
 		{"casters bad mode", func(p *Profile) { elByID(t, p, "casters").Props["mode"] = "grid" }, false},
 		{"team block bad layout", func(p *Profile) { elByID(t, p, "teamBlue").Props["layout"] = "sideways" }, false},
-		{"image bad fit", func(p *Profile) { elByID(t, p, "seasonLogo").Props["fit"] = "tile" }, false},
-		{"image focal out of range", func(p *Profile) { elByID(t, p, "seasonLogo").Props["focalX"] = 2.0 }, false},
+		{"image bad fit", func(p *Profile) { elByID(t, p, "logo.center").Props["fit"] = "tile" }, false},
+		{"image focal out of range", func(p *Profile) { elByID(t, p, "logo.center").Props["focalX"] = 2.0 }, false},
 		{"minimap bad shape", func(p *Profile) { elByID(t, p, "minimapFrame").Props["shape"] = "blob" }, false},
 		{"pattern zero spacing", func(p *Profile) {
 			p.Elements = append(p.Elements, Element{ID: "pat", Type: TypePattern, Name: "P", Visible: true, Opacity: 1, Anchor: "top-left", X: 0, Y: 0, W: 100, H: 20, Props: map[string]any{"spacing": 0.0}})

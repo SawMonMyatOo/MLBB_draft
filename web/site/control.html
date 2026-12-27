@@ -44,6 +44,38 @@
       <div class="control-status" id="ctlHeadsStatus">Blue: hidden · Red: hidden</div>
     </section>
 
+    <section class="control-card" aria-labelledby="ctlCameraTitle">
+      <h2 id="ctlCameraTitle">Camera &amp; centre logo</h2>
+      <p class="hint">Large-touch on-air controls for camera slots and the centre branding logo.</p>
+      <div class="control-hero-btns">
+        <button class="touch-btn" id="ctlCameraLeftShow" type="button"><span>SHOW LEFT</span><small>camera slot</small></button>
+        <button class="touch-btn" id="ctlCameraLeftHide" type="button"><span>HIDE LEFT</span><small>camera slot</small></button>
+        <button class="touch-btn" id="ctlCameraRightShow" type="button"><span>SHOW RIGHT</span><small>camera slot</small></button>
+        <button class="touch-btn" id="ctlCameraRightHide" type="button"><span>HIDE RIGHT</span><small>camera slot</small></button>
+        <button class="touch-btn" id="ctlCameraBoth" type="button"><span id="ctlCameraBothLabel">SHOW BOTH</span><small>all cameras</small></button>
+        <button class="touch-btn" id="ctlCameraSwap" type="button"><span>SWAP</span><small id="ctlCameraSwapSub">sides</small></button>
+        <button class="touch-btn" id="ctlCameraReset" type="button"><span>RESET</span><small>camera swap</small></button>
+      </div>
+      <div class="control-status" id="ctlCameraStatus">Camera state unavailable.</div>
+      <div class="control-hero-btns">
+        <button class="touch-btn" id="ctlLogoShow" type="button"><span>SHOW LOGO</span><small>centre logo</small></button>
+        <button class="touch-btn" id="ctlLogoHide" type="button"><span>HIDE LOGO</span><small>centre logo</small></button>
+        <button class="touch-btn" id="ctlLogoNext" type="button"><span>NEXT LOGO</span><small>cycle logo</small></button>
+      </div>
+      <div class="control-status" id="ctlLogoStatus">Logo state unavailable.</div>
+    </section>
+
+    <section class="control-card" aria-labelledby="ctlCasterTitle">
+      <h2 id="ctlCasterTitle">Caster name — on air</h2>
+      <p class="hint">Select one saved caster, then show or hide their microphone name tag in the red frame corner.</p>
+      <div class="control-caster-choices" id="ctlCasterChoices" role="radiogroup" aria-label="Select on-air caster"></div>
+      <div class="control-hero-btns control-caster-actions">
+        <button class="touch-btn" id="ctlCasterShow" type="button"><span>SHOW NAME</span><small>caster tag</small></button>
+        <button class="touch-btn" id="ctlCasterHide" type="button"><span>HIDE NAME</span><small>caster tag</small></button>
+      </div>
+      <div class="control-status" id="ctlCasterStatus">Caster tag state unavailable.</div>
+    </section>
+
     <section class="control-card" aria-labelledby="ctlLineupTitle">
       <h2 id="ctlLineupTitle">Lineup</h2>
       <p class="hint">Compact lineup editor — row#, head, player/role, picked hero, drag handle and up/down move buttons. Changes follow the

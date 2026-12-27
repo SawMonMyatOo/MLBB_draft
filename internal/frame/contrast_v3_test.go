@@ -351,7 +351,7 @@ func TestMigrateV2ToV3LayoutAndIdempotence(t *testing.T) {
 	}
 	// Idempotent.
 	again := Migrate(out)
-	if again.SchemaVersion != 3 || again.MigrationNote != out.MigrationNote || again.MigrationAt != out.MigrationAt {
+	if again.SchemaVersion != SchemaVersion || again.MigrationNote != out.MigrationNote || again.MigrationAt != out.MigrationAt {
 		t.Errorf("migration not idempotent: note=%q at=%d/%d", again.MigrationNote, again.MigrationAt, out.MigrationAt)
 	}
 }

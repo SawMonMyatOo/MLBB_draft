@@ -59,9 +59,9 @@ func DefaultProfile() Profile {
 		el("centrePlate", TypeShape, "Centre header plate", 735, 0, 450, 108, 20,
 			style("fill", "{theme.base}", "stroke", "{theme.trim}", "strokeWidth", 3),
 			style("shape", "polygon", "points", "735,0 1185,0 1128,108 792,108"), ""),
-		el("seasonLogo", TypeImage, "Season crest", 880, 6, 160, 74, 30,
+		el("logo.center", TypeImage, "Season crest", 880, 6, 160, 74, 30,
 			style("maxSize", 160, "plate", false, "shadow", false), style("fit", "contain", "focalX", 0.5, "focalY", 0.5),
-			"season_logo"),
+			"logo.center"),
 		el("gamePlate", TypeGamePlate, "Game plate", 852, 82, 216, 30, 31,
 			style("fill", "#0A1530", "color", "#FFFFFF", "fontFamily", "Chakra Petch", "fontSize", 20, "fontWeight", 800, "letterSpacing", 2),
 			style("template", "GAME {game}", "shape", "parallelogram", "animate", true), ""),
@@ -124,6 +124,8 @@ func DefaultProfile() Profile {
 			style("gap", 6, "radius", 8, "stroke", "{theme.red}", "strokeWidth", 2, "bg", "rgba(0,0,0,0.25)"),
 			style("side", "red", "order", "draft", "rows", 5, "cropMode", "head", "fallback", "silhouette"), "red"),
 
+		// Camera feeds are opt-in. Their slots stay inside their matching
+		// camera zones and do not obscure protected HUD by default.
 		// Bottom frame strip (outside game window).
 		el("bottomStrip", TypeShape, "Bottom strip", 0, botY, 1920, botH, 15,
 			style("fill", "{theme.base}", "gradient", style("angle", 90, "stops", []any{
@@ -154,6 +156,7 @@ func DefaultProfile() Profile {
 				"fill", "rgba(11,17,24,0.86)", "stroke", "{theme.trim}", "text", ""),
 			style("placement", "custom"), ""),
 	}
+	elements = append(elements, DefaultCameraElements()...)
 	p := Profile{
 		SchemaVersion:       SchemaVersion,
 		ID:                  DefaultProfileID,
@@ -166,12 +169,16 @@ func DefaultProfile() Profile {
 		Elements:            elements,
 		Guides:              DefaultGuides(),
 		Protected:           DefaultProtectedZones(),
+		CameraZones:         DefaultCameraZones(),
 		CoverTargets:        DefaultCoverTargets(),
 		Branding:            DefaultBranding(),
 		Sponsors:            SponsorSettings{Mode: "crossfade", IntervalSec: 8},
 		UpdatedAt:           time.Now().UnixMilli(),
 	}
 	for i := range p.Elements {
+		if p.Elements[i].Type == TypeCamera {
+			p.Elements[i].Visible = false
+		}
 		if elementHasText(&p.Elements[i]) {
 			p.Elements[i].Ink = "auto"
 		}

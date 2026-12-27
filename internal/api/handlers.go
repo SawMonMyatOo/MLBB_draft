@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -379,9 +380,10 @@ func (s *Server) handleTeamPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p struct {
-		Name  *string `json:"name"`
-		Code  *string `json:"code"`
-		Score *int    `json:"score"`
+		Name         *string `json:"name"`
+		Code         *string `json:"code"`
+		Score        *int    `json:"score"`
+		CameraFeedID *string `json:"cameraFeedId"`
 	}
 	if !readJSON(w, r, &p) {
 		return
@@ -412,6 +414,13 @@ func (s *Server) handleTeamPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if p.Score != nil {
 			t.Score = *p.Score
+		}
+		if p.CameraFeedID != nil {
+			feedID := strings.TrimSpace(*p.CameraFeedID)
+			if feedID != "" && !s.svc.CameraFeedExists(feedID) {
+				return fmt.Errorf("%w: camera feed not found", draft.ErrNotFound)
+			}
+			return e.UpdateTeamCamera(side, t.Name, t.Code, t.Score, &feedID)
 		}
 		return e.UpdateTeam(side, t.Name, t.Code, t.Score)
 	})

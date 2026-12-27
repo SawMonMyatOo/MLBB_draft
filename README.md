@@ -136,6 +136,25 @@ Create four **Browser Sources** at **1920×1080** (no custom CSS needed):
   0 (after a reset), otherwise `GAME <Game No>`. Text is written with `textContent`
   only, and missing images fall back gracefully.
 
+  **VDO.Ninja cameras and centre branding:** In Admin → Broadcast Frame, add up to
+  four view-only VDO.Ninja feeds using a stream ID or an HTTPS viewer link, then assign
+  feeds to teams or bind each on-air slot manually. Camera slots are hidden by default;
+  show, hide and swap them from Admin or the quick-control panel. The left/right camera
+  zones are reserved above the game HUD, and **Fit to free area** updates the working
+  frame profile; save and publish that profile to take the new geometry live. VDO.Ninja
+  viewer links must use an allowed HTTPS host (`vdo.ninja` by default; configure
+  `VDO_ALLOWED_HOSTS` for additional trusted hosts). The overlay only embeds viewer
+  pages—it does not request camera, microphone or screen capture permissions.
+  If a publisher URL uses a room path such as `https://vdo.ninja/view?push=ID`, paste the
+  full URL in Admin; the feed parser carries the `view` room into the generated viewer link.
+  For a solo `?view=ID` link with no room parameter, Admin's **Default room** (initially
+  `view`) is added to the viewer URL; an explicit `room` in the link takes precedence.
+
+  The Centre Logo controls accept up to four images from the Media Library, with
+  single, manual-next or timed rotation modes. Placement is constrained to the top
+  header above the protected HUD strip; visibility and rotation are also available from
+  the quick-control panel.
+
   The built-in profile uses the same design language as the rest of the package: the
   `/display` palette (gold `#D7B45A` / `#FFE29A` trims, soft blue `#6BB9FF` and red
   `#FF7474` team colours, near-black panels `#0D1019`/`#0B0D15`, warm text `#F2ECDF`),

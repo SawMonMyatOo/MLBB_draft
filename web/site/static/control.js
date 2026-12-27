@@ -6,6 +6,9 @@
   var store = new DraftKit.Store();
   var heads = { visible: { blue: false, red: false }, hideAt: 0, loaded: false };
   var ui = { side: 'blue', key: '', mode: 'custom', draft: null, heroOrder: [], dragFrom: -1, busy: false };
+  var cameraUi = { visible: { left: false, right: false }, swapped: false };
+  var logoUi = { visible: false };
+  var casterUi = { casters: [], show: {} };
   var clockTimer = 0;
 
   function $(id) { return document.getElementById(id); }
@@ -164,6 +167,143 @@
     var show = !(v.blue && v.red);
     api('POST', '/api/frame/heads', { blue: show, red: show }).then(function (res) {
       applyHeads(res);
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------- camera & logo
+  function applyCameraState(config) {
+    if (!config) return;
+    var v = config.visible || {};
+    cameraUi.visible = { left: !!v.left, right: !!v.right };
+    cameraUi.swapped = !!config.swapped;
+    var leftShow = $('ctlCameraLeftShow'), leftHide = $('ctlCameraLeftHide');
+    var rightShow = $('ctlCameraRightShow'), rightHide = $('ctlCameraRightHide');
+    if (leftShow) leftShow.classList.toggle('on-blue', cameraUi.visible.left);
+    if (leftHide) leftHide.classList.toggle('on-red', !cameraUi.visible.left);
+    if (rightShow) rightShow.classList.toggle('on-blue', cameraUi.visible.right);
+    if (rightHide) rightHide.classList.toggle('on-red', !cameraUi.visible.right);
+    var both = $('ctlCameraBoth');
+    var all = cameraUi.visible.left && cameraUi.visible.right;
+    if (both) {
+      both.classList.toggle('on-both', all);
+      setText('ctlCameraBothLabel', all ? 'HIDE BOTH' : 'SHOW BOTH');
+    }
+    setText('ctlCameraSwapSub', cameraUi.swapped ? 'swapped' : 'normal');
+    setText('ctlCameraStatus', 'Left: ' + (cameraUi.visible.left ? 'shown' : 'hidden') +
+      ' · Right: ' + (cameraUi.visible.right ? 'shown' : 'hidden') +
+      ' · Swap: ' + (cameraUi.swapped ? 'swapped' : 'normal'));
+  }
+
+  function loadCameraState() {
+    api('GET', '/api/cameras').then(applyCameraState).catch(function (err) {
+      setText('ctlCameraStatus', 'Camera API unavailable: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function cameraAction(path, sides) {
+    api('POST', path, sides ? { sides: sides } : {}).then(function (res) {
+      if (res && res.visible) applyCameraState({ visible: res.visible, swapped: cameraUi.swapped });
+      return loadCameraState();
+    }).catch(fail);
+  }
+
+  function cameraBoth() {
+    var show = !(cameraUi.visible.left && cameraUi.visible.right);
+    cameraAction('/api/cameras/' + (show ? 'show' : 'hide'), ['left', 'right']);
+  }
+
+  function applyCasterControl(data) {
+    if (data && Array.isArray(data.casters)) casterUi.casters = data.casters;
+    if (data && data.show) casterUi.show = data.show;
+    var host = $('ctlCasterChoices'), selectedID = casterUi.show.cornerTagCasterId || '';
+    clear(host);
+    if (!casterUi.casters.length) {
+      var empty = el('div', 'empty-state', casterUi.show.cornerTagName
+        ? 'Current tag name: ' + casterUi.show.cornerTagName + ' · Add and manage caster names in Full admin.'
+        : 'No caster names saved yet. Add names in Full admin.');
+      host.appendChild(empty);
+    }
+    for (var i = 0; i < casterUi.casters.length; i++) {
+      (function (caster) {
+        var option = el('label', 'control-caster-option');
+        var radio = el('input');
+        radio.type = 'radio'; radio.name = 'ctlCasterSelected'; radio.value = caster.id;
+        radio.checked = caster.id === selectedID;
+        if (radio.checked) option.classList.add('selected');
+        radio.addEventListener('change', function () {
+          if (radio.checked) selectCasterControl(caster.id);
+        });
+        option.appendChild(radio);
+        option.appendChild(el('span', '', caster.name || 'Unnamed caster'));
+        host.appendChild(option);
+      })(casterUi.casters[i]);
+    }
+    var showButton = $('ctlCasterShow'), hideButton = $('ctlCasterHide');
+    var canShow = !!selectedID || !!casterUi.show.cornerTagName;
+    if (showButton) {
+      showButton.disabled = !canShow;
+      showButton.classList.toggle('on-both', casterUi.show.cornerTagVisible === true);
+    }
+    if (hideButton) {
+      hideButton.classList.toggle('on-red', casterUi.show.cornerTagVisible !== true);
+    }
+    setText('ctlCasterStatus', casterUi.show.cornerTagVisible
+      ? 'ON AIR: ' + (casterUi.show.cornerTagName || 'caster tag')
+      : (casterUi.show.cornerTagName ? 'Hidden: ' + casterUi.show.cornerTagName : 'Caster name tag is hidden.'));
+  }
+
+  function loadCasterControl() {
+    return api('GET', '/api/casters').then(applyCasterControl).catch(function (err) {
+      setText('ctlCasterStatus', 'Caster API unavailable: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function selectCasterControl(id) {
+    api('PATCH', '/api/casters/corner-tag', {
+      casterId: id, visible: casterUi.show.cornerTagVisible === true
+    }).then(applyCasterControl).catch(fail);
+  }
+
+  function setCasterTagVisibility(visible) {
+    var selectedID = casterUi.show.cornerTagCasterId || '';
+    if (visible && !selectedID && !casterUi.show.cornerTagName) {
+      toast('Select a caster name in Full admin first.', 'warn');
+      return;
+    }
+    var body = selectedID
+      ? { casterId: selectedID, visible: visible }
+      : { name: casterUi.show.cornerTagName || '', visible: visible };
+    api('PATCH', '/api/casters/corner-tag', body).then(function (data) {
+      applyCasterControl(data);
+      toast(visible ? 'Caster name shown on frame' : 'Caster name hidden', 'ok');
+    }).catch(fail);
+  }
+
+  function applyLogoState(data) {
+    if (!data) return;
+    var full = data.logo || data;
+    var logos = full.logos || full;
+    logoUi.visible = logos.visible !== undefined ? !!logos.visible : !!full.visible;
+    var show = $('ctlLogoShow'), hide = $('ctlLogoHide');
+    if (show) show.classList.toggle('on-both', logoUi.visible);
+    if (hide) hide.classList.toggle('on-red', !logoUi.visible);
+    setText('ctlLogoStatus', 'Centre logo: ' + (logoUi.visible ? 'visible' : 'hidden'));
+  }
+
+  function loadLogoState() {
+    api('GET', '/api/frame/logo').then(applyLogoState).catch(function (err) {
+      setText('ctlLogoStatus', 'Logo API unavailable: ' + ((err && err.message) || 'Request failed'));
+      fail(err);
+    });
+  }
+
+  function logoAction(path, label) {
+    api('POST', path, {}).then(function (res) {
+      applyLogoState(res);
+      toast(label, 'ok');
+      return loadLogoState();
     }).catch(fail);
   }
 
@@ -762,6 +902,24 @@
     if (b) b.addEventListener('click', function () { toggleSide('blue'); });
     if (r) r.addEventListener('click', function () { toggleSide('red'); });
     if (both) both.addEventListener('click', toggleBoth);
+    var cb = {
+      ctlCameraLeftShow: function () { cameraAction('/api/cameras/show', ['left']); },
+      ctlCameraLeftHide: function () { cameraAction('/api/cameras/hide', ['left']); },
+      ctlCameraRightShow: function () { cameraAction('/api/cameras/show', ['right']); },
+      ctlCameraRightHide: function () { cameraAction('/api/cameras/hide', ['right']); },
+      ctlCameraBoth: cameraBoth,
+      ctlCameraSwap: function () { api('POST', '/api/cameras/swap', {}).then(loadCameraState).catch(fail); },
+      ctlCameraReset: function () { api('POST', '/api/cameras/swap/reset', {}).then(loadCameraState).catch(fail); },
+      ctlCasterShow: function () { setCasterTagVisibility(true); },
+      ctlCasterHide: function () { setCasterTagVisibility(false); },
+      ctlLogoShow: function () { logoAction('/api/frame/logo/show', 'Centre logo shown'); },
+      ctlLogoHide: function () { logoAction('/api/frame/logo/hide', 'Centre logo hidden'); },
+      ctlLogoNext: function () { logoAction('/api/frame/logo/next', 'Centre logo advanced'); }
+    };
+    Object.keys(cb).forEach(function (id) {
+      var node = $(id);
+      if (node) node.addEventListener('click', cb[id]);
+    });
     var save = $('ctlSaveHotkeys');
     if (save) save.addEventListener('click', saveHotkeys);
     var bb = $('ctlLineupBlue'), rb = $('ctlLineupRed');
@@ -821,12 +979,20 @@
     setVal('ctlHkBlue', hk.blue); setVal('ctlHkRed', hk.red); setVal('ctlHkBoth', hk.both);
     wire();
     loadHeads();
+    loadCameraState();
+    loadCasterControl();
+    loadLogoState();
+    window.addEventListener('focus', loadCasterControl);
     store.on('update', function () {
       if (store.state) renderLineup(store.state);
       renderDraftSnapshot(store.state);
     });
     store.on('connection', function (p) { setConn(!!(p && p.connected)); });
     store.on('frame-heads', function (payload) { applyHeads(payload); });
+    store.on('frame', function (payload) {
+      if (payload && payload.casterShow) applyCasterControl({ show: payload.casterShow });
+    });
+    store.on('cameras', function () { loadCameraState(); });
     store.on('screen', function (payload) { applyScreenPayload(payload); });
     store.start();
     if (store.screenPayload) applyScreenPayload(store.screenPayload);

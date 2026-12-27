@@ -170,10 +170,65 @@
     .cast-role { line-height: 1.15; }
     .txt-in { display: block; width: 100%; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
     .cast-label { display: inline-flex; align-items: center; justify-content: center; line-height: 1; white-space: nowrap; }
+    .caster-corner-tag {
+      display: flex; align-items: center; justify-content: flex-start; gap: 12px;
+      width: 100%; height: 100%; padding: 6px 16px; overflow: hidden;
+      border: 2px solid rgba(255,255,255,.82); border-radius: 8px;
+      color: #fff; background: linear-gradient(110deg, rgba(91,12,24,.98), rgba(160,28,43,.96));
+      box-shadow: 0 0 14px rgba(190,35,55,.42), inset 0 0 0 1px rgba(255,255,255,.08);
+    }
+    .caster-corner-mic {
+      display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
+      width: 38px; height: 38px; border-radius: 50%;
+      color: #fff; background: rgba(235,59,77,.9); border: 1px solid rgba(255,255,255,.75);
+    }
+    .caster-corner-name {
+      overflow: hidden; color: #fff; font-family: 'Chakra Petch', sans-serif;
+      font-size: 26px; font-weight: 800; letter-spacing: 1.2px; line-height: 1.1;
+      text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 2px 6px rgba(0,0,0,.7);
+    }
     .head-row { position: relative; }
     .head-badge { position: absolute; right: 3px; bottom: 3px; width: 38%; height: 38%; border-radius: 50%; overflow: hidden; border: 1.5px solid rgba(255,255,255,.9); background: rgba(8,16,24,.85); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
     .head-badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .hud-cover { pointer-events: none; }
+    #camera-layer { position: absolute; inset: 0; z-index: 60; pointer-events: none; }
+    .camera-slot {
+      position: absolute; overflow: hidden; background: rgb(17,19,24); visibility: hidden;
+      border-style: solid; pointer-events: none; transform: translateX(0); opacity: 0;
+    }
+    .camera-slot.visible { visibility: visible; opacity: 1; }
+    .camera-slot iframe {
+      position: absolute; display: block; border: 0; max-width: none; max-height: none;
+      pointer-events: none; transform-origin: center center;
+    }
+    .camera-placeholder {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle, rgba(255,255,255,.09), rgba(0,0,0,.24));
+    }
+    .camera-placeholder:before {
+      content: ""; width: 30px; height: 22px; border: 2px solid rgba(255,255,255,.48);
+      border-radius: 4px; background: rgba(0,0,0,.28);
+      box-shadow: 0 0 0 6px rgba(255,255,255,.04);
+    }
+    .camera-placeholder:after {
+      content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%;
+      background: rgba(255,255,255,.48);
+    }
+    .camera-label {
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px;
+      background: rgba(5,8,14,.86); color: #fff; font: 700 11px/1.2 'Chakra Petch','Noto Sans Myanmar',sans-serif;
+      text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #logo-layer { position: absolute; inset: 0; z-index: 100; pointer-events: none; }
+    .logo-center-slot {
+      position: absolute; display: flex; align-items: center; justify-content: center;
+      overflow: visible; opacity: 0; visibility: hidden; transform: scale(.92);
+    }
+    .logo-center-slot.visible { opacity: var(--logo-opacity, 1); visibility: visible; transform: scale(1); }
+    .logo-center-img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+      transition: opacity 350ms ease; opacity: 0;
+    }
   </style>
 </head>
 
@@ -196,6 +251,9 @@ var lastRev = -1, lastGameKey = '', prepSeq = 0, casterTimer = 0, uid = 0, prevC
 var refetchSeq = 0, lastStateRevision = -1;
 var images = {}, headKeys = {}, lastScores = { blue: -1, red: -1 }, winAnim = { blue: -1, red: -1 };
 var headRefs = {}, headAnims = {}, headsState = { visible: { blue: false, red: false }, seq: -1, init: false };
+var cameraLayer = null, cameraNodes = {}, cameraFirstRender = true, cameraSwapped = false;
+var cameraPeerState = {}, cameraTimers = {};
+var logoLayer = null, logoNode = null, logoImages = [], logoActiveImage = 0, logoURL = '', logoVisible = null;
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
 function el(tag, cls, text) {
@@ -321,7 +379,8 @@ if (bind === 'blue.logo') return teamLogo('blue');
 if (bind === 'red.logo') return teamLogo('red');
 if (props.mediaId) id = String(props.mediaId);
 else if (bind) {
-if (/^(season_logo|university_logo|university_logo2|sponsor_strip)$/.test(bind)) id = slotMedia(bind) || bind;
+if (bind === 'season_logo' || bind === 'logo.center' || bind === 'university_logo' ||
+bind === 'university_logo2' || bind === 'sponsor_strip') id = slotMedia(bind) || bind;
 else id = bind;
 }
 return mediaUrl(id);
@@ -573,6 +632,259 @@ img.style.maxHeight = Math.min(ms, e.h) + 'px';
 w.appendChild(img);
 return w;
 }
+function cameraSide(e) {
+var bind = String(e.bind || '').toLowerCase();
+return bind.indexOf('red') === 0 || String(e.id || '').toLowerCase().indexOf('red') >= 0 ? 'right' : 'left';
+}
+function ensureCameraLayer() {
+if (cameraLayer) return cameraLayer;
+cameraLayer = el('div', '');
+cameraLayer.id = 'camera-layer';
+root.appendChild(cameraLayer);
+return cameraLayer;
+}
+function ensureLogoLayer() {
+if (logoLayer) return logoLayer;
+logoLayer = el('div', '');
+logoLayer.id = 'logo-layer';
+root.appendChild(logoLayer);
+logoNode = el('div', 'logo-center-slot');
+logoNode.setAttribute('aria-hidden', 'true');
+for (var i = 0; i < 2; i++) {
+var img = el('img', 'logo-center-img');
+img.alt = ''; img.draggable = false;
+logoNode.appendChild(img); logoImages.push(img);
+}
+logoLayer.appendChild(logoNode);
+return logoLayer;
+}
+function renderLogoCenter(e, prof) {
+ensureLogoLayer();
+var props = e.props || {}, url = imgUrl(e), visible = e.visible !== false && !!url;
+logoNode.style.left = num(e.x, 0) + 'px'; logoNode.style.top = num(e.y, 0) + 'px';
+logoNode.style.width = Math.max(0, num(e.w, 0)) + 'px'; logoNode.style.height = Math.max(0, num(e.h, 0)) + 'px';
+logoNode.style.zIndex = String(Math.round(num(e.z, 40)));
+logoNode.style.setProperty('--logo-opacity', String(clamp(num(e.opacity, 1), 0, 1)));
+var hasPlate = props.plate && props.plate !== 'none';
+logoNode.style.background = hasPlate ? (props.plateTone === 'light' ? 'rgba(255,255,255,.92)' : theme(prof, '{theme.base}')) : 'transparent';
+logoNode.style.borderRadius = props.plate === 'circle' ? '50%' : (props.plate === 'rounded' ? '8px' : '0');
+logoNode.style.clipPath = props.plate === 'chamfer' ? 'polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)' : 'none';
+logoNode.style.boxShadow = props.shadow ? '0 4px 16px ' + theme(prof, '{theme.trimGlow}') : 'none';
+for (var i = 0; i < 2; i++) {
+logoImages[i].style.objectFit = props.fit === 'cover' ? 'cover' : 'contain';
+logoImages[i].style.objectPosition = (clamp(num(props.focalX, .5), 0, 1) * 100) + '% ' + (clamp(num(props.focalY, .5), 0, 1) * 100) + '%';
+}
+if (url && url !== logoURL) {
+var next = logoActiveImage === 0 ? 1 : 0;
+logoImages[next].src = url;
+logoImages[next].style.opacity = '0';
+if (logoURL && logoVisible) {
+requestAnimationFrame(function () {
+logoImages[next].style.opacity = '1';
+logoImages[logoActiveImage].style.opacity = '0';
+});
+} else {
+logoImages[logoActiveImage].style.opacity = '0';
+logoImages[next].style.opacity = '1';
+}
+logoActiveImage = next;
+logoURL = url;
+}
+if (logoVisible === null) {
+logoNode.classList.toggle('visible', visible);
+logoNode.style.visibility = visible ? 'visible' : 'hidden';
+} else if (logoVisible !== visible) {
+if (visible) {
+logoNode.style.visibility = 'visible';
+logoNode.classList.add('visible');
+logoNode.animate([{opacity: 0, transform: 'scale(.92)'}, {opacity: num(e.opacity, 1), transform: 'scale(1)'}], {duration: 400, easing: 'ease-out'});
+} else {
+logoNode.classList.remove('visible');
+var anim = logoNode.animate([{opacity: num(e.opacity, 1), transform: 'scale(1)'}, {opacity: 0, transform: 'scale(.92)'}], {duration: 400, easing: 'ease-in'});
+anim.onfinish = function () { if (!logoVisible) logoNode.style.visibility = 'hidden'; };
+}
+} else {
+logoNode.classList.toggle('visible', visible);
+logoNode.style.visibility = visible ? 'visible' : 'hidden';
+}
+logoVisible = visible;
+}
+function cameraStatus(feedId, status) {
+if (!feedId) return;
+var rec = cameraNodes.feedStates || (cameraNodes.feedStates = {});
+var entry = rec[feedId] || (rec[feedId] = {state: 'connecting', peers: {}});
+entry.state = status;
+var now = Date.now(), last = entry.sentAt || 0;
+clearTimeout(cameraTimers['send-' + feedId]);
+var send = function () {
+entry.sentAt = Date.now();
+fetch('/api/cameras/status', {
+method: 'POST', headers: {'Content-Type': 'application/json'},
+body: JSON.stringify({feedId: feedId, state: entry.state, ts: Date.now()})
+}).catch(function (err) { if (window.console && console.warn) console.warn('camera status update failed', err); });
+};
+if (now - last >= 1050) send();
+else cameraTimers['send-' + feedId] = setTimeout(send, 1050 - (now - last));
+}
+function cameraFrameFor(side) {
+var cfg = payload && payload.cameras || {}, slots = cfg.slots || {};
+return slots[side] || {};
+}
+function setCameraIframe(rec, feed, style, visible) {
+var connectWhen = style.connectWhen || 'always';
+var shouldConnect = !!feed && (connectWhen !== 'whenVisible' || visible);
+if (!shouldConnect) {
+if (rec.iframe && rec.iframe.parentNode) rec.iframe.parentNode.removeChild(rec.iframe);
+rec.iframe = null; rec.iframeURL = '';
+if (feed && !visible) cameraStatus(feed.id, 'nosignal');
+return;
+}
+if (!rec.iframe) {
+var iframe = document.createElement('iframe');
+iframe.setAttribute('allow', 'autoplay');
+iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+iframe.setAttribute('referrerpolicy', 'no-referrer');
+iframe.setAttribute('loading', 'eager');
+iframe.setAttribute('tabindex', '-1');
+iframe.setAttribute('aria-hidden', 'true');
+iframe.title = '';
+iframe.addEventListener('load', function () {
+var id = rec.feedID;
+if (!id) return;
+cameraStatus(id, 'connecting');
+clearTimeout(cameraTimers['signal-' + id]);
+cameraTimers['signal-' + id] = setTimeout(function () {
+var state = cameraNodes.feedStates && cameraNodes.feedStates[id];
+if (state && state.state !== 'live') { cameraStatus(id, 'nosignal'); updateCameraNodes(false); }
+}, 8000);
+});
+iframe.addEventListener('error', function () { if (rec.feedID) cameraStatus(rec.feedID, 'nosignal'); });
+rec.iframe = iframe;
+rec.node.insertBefore(iframe, rec.placeholder);
+}
+rec.feedID = feed.id;
+if (rec.iframeURL !== feed.url) {
+rec.iframeURL = feed.url;
+rec.iframe.src = feed.url;
+var previous = cameraNodes.feedStates && cameraNodes.feedStates[feed.id];
+if (!previous || previous.state !== 'live') cameraStatus(feed.id, 'connecting');
+}
+var zoom = clamp(num(style.zoom, 1), 1, 3), w = num(rec.width, 0), h = num(rec.height, 0);
+rec.iframe.style.width = (w * zoom) + 'px';
+rec.iframe.style.height = (h * zoom) + 'px';
+rec.iframe.style.left = (-((zoom - 1) * w * clamp(num(style.focalX, .5), 0, 1))) + 'px';
+rec.iframe.style.top = (-((zoom - 1) * h * clamp(num(style.focalY, .5), 0, 1))) + 'px';
+rec.iframe.style.transform = style.mirror ? 'scaleX(-1)' : 'none';
+}
+function updateCameraNode(e, animate) {
+var side = cameraSide(e), layer = ensureCameraLayer(), slot = cameraFrameFor(side);
+var data = slot.feed, style = slot.style || {}, visibleState = (payload.cameras || {}).visible || {};
+var visible = !!visibleState[side], rec = cameraNodes[side];
+if (!rec) {
+var node = wrap(e);
+node.className = 'camera-slot ' + side;
+node.setAttribute('aria-hidden', 'true');
+var placeholder = el('div', 'camera-placeholder');
+node.appendChild(placeholder);
+var label = el('div', 'camera-label');
+label.hidden = true;
+node.appendChild(label);
+rec = cameraNodes[side] = {node: node, iframe: null, iframeURL: '', feedID: '', visible: null, width: e.w, height: e.h, placeholder: placeholder, label: label};
+}
+rec.width = num(e.w, rec.width); rec.height = num(e.h, rec.height);
+rec.node.style.left = num(e.x, 0) + 'px'; rec.node.style.top = num(e.y, 0) + 'px';
+rec.node.style.width = rec.width + 'px'; rec.node.style.height = rec.height + 'px';
+rec.node.style.zIndex = String(Math.round(num(e.z, 36)));
+rec.node.style.opacity = String(clamp(num(e.opacity, 1), 0, 1));
+var red = side === 'right';
+var sideColor = theme(payload.profile, red ? '{theme.red}' : '{theme.blue}');
+var borderColor = style.borderColor === 'side' ? sideColor : (style.borderColor || sideColor);
+var borderWidth = clamp(num(style.borderWidth, 6), 0, 12);
+if (style.borderColor === 'side') borderWidth = Math.max(6, borderWidth);
+rec.node.style.borderWidth = borderWidth + 'px';
+rec.node.style.borderColor = borderColor;
+rec.node.style.outline = '2px solid ' + sideColor;
+rec.node.style.outlineOffset = '2px';
+rec.node.style.background = style.background || '#111318';
+rec.node.style.borderRadius = style.preset === 'rounded' ? '12px' : '0';
+rec.node.style.clipPath = style.preset === 'esports' ? 'polygon(' + clamp(num(style.chamfer, 12), 0, 45) + 'px 0,100% 0,100% calc(100% - ' + clamp(num(style.chamfer, 12), 0, 45) + 'px),calc(100% - ' + clamp(num(style.chamfer, 12), 0, 45) + 'px) 100%,0 100%,0 ' + clamp(num(style.chamfer, 12), 0, 45) + 'px)' : 'none';
+rec.node.style.boxShadow = style.glow ? '0 0 ' + (12 * clamp(num(style.glow, 0), 0, 1)) + 'px ' + borderColor : (style.shadow ? '0 4px 16px rgba(0,0,0,.55)' : 'none');
+setCameraIframe(rec, data, style, visible);
+var feedState = data && cameraNodes.feedStates && cameraNodes.feedStates[data.id];
+rec.placeholder.style.display = !data || !feedState || feedState.state !== 'live' ? 'flex' : 'none';
+var text = '';
+if (style.labelMode === 'team') {
+var teamSide = red ? 'red' : 'blue';
+text = ((state && state[teamSide]) || {}).name || '';
+} else if (style.labelMode === 'feed') text = data && data.name || '';
+else if (style.labelMode === 'custom') text = style.label || '';
+rec.label.textContent = text;
+rec.label.hidden = !text;
+if (visible) rec.node.classList.add('visible');
+else rec.node.classList.remove('visible');
+if (rec.visible !== null && rec.visible !== visible && animate && !cameraFirstRender) {
+var off = side === 'left' ? -Math.ceil(num(e.x, 0) + rec.width + 12) : Math.ceil(W - num(e.x, 0) + 12);
+if (visible) {
+rec.node.style.visibility = 'visible';
+rec.node.animate([{transform: 'translateX(' + off + 'px)', opacity: 0}, {transform: 'translateX(0)', opacity: 1}], {duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)'});
+} else {
+var hideAnim = rec.node.animate([{transform: 'translateX(0)', opacity: 1}, {transform: 'translateX(' + off + 'px)', opacity: 0}], {duration: 350, easing: 'cubic-bezier(.5,0,.8,.4)'});
+hideAnim.onfinish = function () { if (!rec.visible) rec.node.style.visibility = 'hidden'; };
+}
+} else if (!visible) rec.node.style.visibility = 'hidden';
+else rec.node.style.visibility = 'visible';
+rec.visible = visible;
+if (rec.node.parentNode !== layer) layer.appendChild(rec.node);
+return rec;
+}
+function updateCameraNodes(animate) {
+var els = (payload && payload.profile && payload.profile.elements) || [], seen = {};
+if (cameraLayer) cameraLayer.style.visibility = payload && !payload.testPattern ? 'visible' : 'hidden';
+for (var i = 0; i < els.length; i++) {
+var e = els[i];
+if (e && e.type === 'camera') { seen[cameraSide(e)] = true; updateCameraNode(e, animate); }
+}
+}
+function applyCameraEvent(ev) {
+if (!payload || !ev || !ev.camera) return;
+var old = payload.cameras || {}, next = ev.camera;
+var both = !!(old.visible && old.visible.left && old.visible.right && next.visible && next.visible.left && next.visible.right);
+if (!cameraFirstRender && old.swapped !== next.swapped && both && cameraNodes.left && cameraNodes.right) {
+var left = cameraNodes.left.node, right = cameraNodes.right.node;
+var a = left.animate([{transform: 'translateX(0)', opacity: 1}, {transform: 'translateX(-230px)', opacity: 0}], {duration: 300, easing: 'ease-in'});
+right.animate([{transform: 'translateX(0)', opacity: 1}, {transform: 'translateX(230px)', opacity: 0}], {duration: 300, easing: 'ease-in'});
+a.onfinish = function () {
+payload.cameras = next;
+updateCameraNodes(false);
+left.animate([{transform: 'translateX(-230px)', opacity: 0}, {transform: 'translateX(0)', opacity: 1}], {duration: 400, easing: 'ease-out'});
+right.animate([{transform: 'translateX(230px)', opacity: 0}, {transform: 'translateX(0)', opacity: 1}], {duration: 400, easing: 'ease-out'});
+};
+} else {
+payload.cameras = next;
+updateCameraNodes(true);
+}
+cameraSwapped = !!next.swapped;
+}
+window.addEventListener('message', function (ev) {
+var data = ev.data;
+if (typeof data === 'string') {
+try { data = JSON.parse(data); } catch (ignore) { return; }
+}
+if (!data || typeof data !== 'object' || data.action !== 'view-connection' || !data.UUID) return;
+['left', 'right'].forEach(function (side) {
+var rec = cameraNodes[side];
+if (!rec || !rec.iframe || ev.source !== rec.iframe.contentWindow) return;
+try { if (ev.origin !== new URL(rec.iframe.src).origin) return; } catch (ignoreUrl) { return; }
+var feedId = rec.feedID, status = cameraNodes.feedStates && cameraNodes.feedStates[feedId];
+if (!status) return;
+if (data.value) status.peers[String(data.UUID)] = true;
+else delete status.peers[String(data.UUID)];
+var live = Object.keys(status.peers).length > 0;
+cameraStatus(feedId, live ? 'live' : 'nosignal');
+if (live) clearTimeout(cameraTimers['signal-' + feedId]);
+updateCameraNodes(false);
+});
+});
 function rTeam(e, prof) {
 var w = wrap(e), st = e.style || {}, pr = e.props || {}, bind = e.bind || 'blue';
 var side = bind.indexOf('red') === 0 ? 'red' : 'blue';
@@ -744,7 +1056,22 @@ var p = String(name || '').trim().split(/\s+/).filter(Boolean), o = '', i;
 for (i = 0; i < p.length && i < 2; i++) o += p[i].charAt(0);
 return (o || '?').toUpperCase();
 }
+function rCasterCornerTag(e, prof, name) {
+var w = wrap(e), box = el('div', 'caster-corner-tag'), micBox = el('span', 'caster-corner-mic');
+var icon = svg('svg', {viewBox: '0 0 24 24', width: 24, height: 24, fill: 'none', 'aria-hidden': 'true'});
+icon.appendChild(svg('rect', {x: 9, y: 2, width: 6, height: 12, rx: 3, stroke: 'currentColor', 'stroke-width': 2}));
+icon.appendChild(svg('path', {d: 'M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round'}));
+micBox.appendChild(icon);
+var text = el('span', 'caster-corner-name', name);
+text.style.fontFamily = fstack((e.style || {}).fontFamily || 'Chakra Petch');
+box.appendChild(micBox); box.appendChild(text);
+w.appendChild(box);
+return w;
+}
 function rCasters(e, prof, fits) {
+var show = (payload && payload.casterShow) || {};
+var cornerName = String(show.cornerTagName || '').trim();
+if (show.cornerTagVisible && cornerName) return rCasterCornerTag(e, prof, cornerName);
 var list = activeCasters();
 if (!list.length) return null;
 var w = wrap(e), st = e.style || {}, pr = e.props || {}, fs = Math.max(16, num(st.fontSize, 22));
@@ -1219,10 +1546,18 @@ return null;
 function render() {
 if (!payload || !state) return;
 var prof = payload.profile, tok = tokenData(prof), i, k;
-clear(root); uid = 0; headRefs = {}; headAnims = {};
+if (!cameraLayer) ensureCameraLayer();
+if (!logoLayer) ensureLogoLayer();
+var children = Array.prototype.slice.call(root.children);
+for (i = 0; i < children.length; i++) if (children[i] !== cameraLayer && children[i] !== logoLayer) root.removeChild(children[i]);
+uid = 0; headRefs = {}; headAnims = {};
 if (payload.testPattern) {
 root.appendChild(testPattern(prof));
+cameraLayer.style.visibility = 'hidden';
+logoLayer.style.visibility = 'hidden';
 } else {
+cameraLayer.style.visibility = 'visible';
+logoLayer.style.visibility = 'visible';
 if (prof.mode === 'png' && prof.customFrame) {
 var cf = customFrame(prof);
 if (cf) root.appendChild(cf);
@@ -1231,7 +1566,10 @@ var els = (prof.elements || []).slice().sort(function (a, b) { return num(a.z, 0
 var fits = [];
 for (i = 0; i < els.length; i++) {
 var e = els[i];
-if (!e || e.visible === false) continue;
+if (!e) continue;
+if (e.type === 'camera') { updateCameraNode(e, true); continue; }
+if (e.id === 'logo.center' && e.type === 'image') { renderLogoCenter(e, prof); continue; }
+if (e.visible === false) continue;
 var node = renderEl(e, prof, tok, fits);
 if (node) root.appendChild(node);
 }
@@ -1239,6 +1577,7 @@ for (k = 0; k < fits.length; k++) fits[k]();
 lastGameKey = String(tok.game);
 }
 if (!painted) { painted = true; stage.classList.add('ready'); }
+cameraFirstRender = false;
 }
 function fit() {
 var w = window.innerWidth || W, h = window.innerHeight || H;
@@ -1260,6 +1599,7 @@ return document.fonts.load(f).catch(function () { });
 }
 store.on('frame', applyPayload);
 store.on('frame-heads', applyHeadsEvent);
+store.on('frame-cameras', applyCameraEvent);
 store.on('update', function () {
 if (store.state) { state = store.state; prep(); if (state.revision !== lastStateRevision) { lastStateRevision = state.revision; refetch(); } }
 });

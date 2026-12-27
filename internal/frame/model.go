@@ -16,8 +16,11 @@ import (
 )
 
 // SchemaVersion is the current FrameProfile layout.
-const SchemaVersion = 3
+const SchemaVersion = 6
 const PreviousSchemaVersion = 2
+const V3SchemaVersion = 3
+const V4SchemaVersion = 4
+const V5SchemaVersion = 5
 const V1SchemaVersion = 1
 
 // ErrInvalid wraps every validation failure (HTTP 400 PROFILE_INVALID).
@@ -49,12 +52,14 @@ const (
 	TypePlayerHeads  = "playerHeads"
 	TypeLowerThird   = "lowerThird"
 	TypeHUDCover     = "hudCover"
+	TypeCamera       = "camera"
+	TypeDecor        = "decor"
 )
 
 var elementTypes = map[string]bool{
 	TypeWindow: true, TypeShape: true, TypePattern: true, TypeImage: true, TypeText: true,
 	TypeTeamBlock: true, TypeScore: true, TypeGamePlate: true, TypeCasters: true, TypeMinimapFrame: true,
-	TypePlayerHeads: true, TypeLowerThird: true, TypeHUDCover: true,
+	TypePlayerHeads: true, TypeLowerThird: true, TypeHUDCover: true, TypeCamera: true, TypeDecor: true,
 }
 
 var anchors = map[string]bool{
@@ -185,6 +190,26 @@ type ProtectedZone struct {
 	On   bool    `json:"on"`
 }
 
+// CameraZone is a camera-slot placement area in absolute 1920x1080 canvas
+// coordinates, matching ProtectedZone's coordinate system.
+type CameraZone struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	W    float64 `json:"w"`
+	H    float64 `json:"h"`
+	On   bool    `json:"on"`
+}
+
+// Rect is a canvas-space rectangle used by the pure camera fit helper.
+type Rect struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
 // CoverTarget is a rectangle of the game HUD that a hudCover panel is meant
 // to hide. It is stored in canvas pixels and mirrored as window percentages.
 type CoverTarget struct {
@@ -242,6 +267,7 @@ type Profile struct {
 	Elements            []Element         `json:"elements"`
 	Guides              []Guide           `json:"guides"`
 	Protected           []ProtectedZone   `json:"protectedZones,omitempty"`
+	CameraZones         []CameraZone      `json:"cameraZones,omitempty"`
 	CoverTargets        []CoverTarget     `json:"coverTargets,omitempty"`
 	ContrastReport      []ContrastFinding `json:"contrastReport,omitempty"`
 	CustomFrameColors   []string          `json:"customFrameColors,omitempty"`
@@ -303,6 +329,13 @@ func DefaultProtectedZones() []ProtectedZone {
 		{ID: "topHud", Name: "Top HUD strip", X: 635, Y: 135, W: 640, H: 55, On: true},
 		{ID: "leftList", Name: "Left player list", X: 80, Y: 409, W: 135, H: 350, On: true},
 		{ID: "rightList", Name: "Right player list", X: 1705, Y: 409, W: 135, H: 350, On: true},
+	}
+}
+
+func DefaultCameraZones() []CameraZone {
+	return []CameraZone{
+		{ID: "cameraBlue", Name: "Blue camera area", X: 0, Y: 752, W: 390, H: 224, On: true},
+		{ID: "cameraRed", Name: "Red camera area", X: 1530, Y: 752, W: 390, H: 224, On: true},
 	}
 }
 
@@ -437,7 +470,7 @@ func DefaultBranding() []BrandSlot {
 		return BrandSlot{Key: key, Label: label, Fit: "contain", MaxSize: 160, PlateTone: "dark"}
 	}
 	return []BrandSlot{
-		slot("season_logo", "Season logo"),
+		slot("logo.center", "Season logo"),
 		slot("university_logo", "University logo"),
 		slot("university_logo2", "Partner university logo"),
 		slot("sponsor_strip", "Sponsor strip"),
@@ -501,7 +534,7 @@ func MediaRefs(p Profile) []MediaRef {
 
 func isSlotBind(bind string) bool {
 	switch bind {
-	case "season_logo", "university_logo", "university_logo2", "sponsor_strip", "blue.logo", "red.logo", "blue_logo", "red_logo":
+	case "season_logo", "logo.center", "university_logo", "university_logo2", "sponsor_strip", "blue.logo", "red.logo", "blue_logo", "red_logo":
 		return true
 	}
 	return false
@@ -526,6 +559,7 @@ func (p Profile) Clone() Profile {
 	}
 	c.Guides = append([]Guide(nil), p.Guides...)
 	c.Protected = append([]ProtectedZone(nil), p.Protected...)
+	c.CameraZones = append([]CameraZone(nil), p.CameraZones...)
 	c.Branding = append([]BrandSlot(nil), p.Branding...)
 	return c
 }
@@ -718,8 +752,20 @@ func Migrate(p Profile) Profile {
 			p.SchemaVersion = 2
 		}
 	}
-	if p.SchemaVersion < SchemaVersion {
+	if p.SchemaVersion < V3SchemaVersion {
 		migrateV2ToV3(&p, from)
+		p.SchemaVersion = V3SchemaVersion
+	}
+	if p.SchemaVersion < V4SchemaVersion {
+		migrateV3ToV4(&p, from)
+		p.SchemaVersion = V4SchemaVersion
+	}
+	if p.SchemaVersion < V5SchemaVersion {
+		migrateV4ToV5(&p, from)
+		p.SchemaVersion = V5SchemaVersion
+	}
+	if p.SchemaVersion < SchemaVersion {
+		migrateV5ToV6(&p, from)
 		p.SchemaVersion = SchemaVersion
 	}
 	for i := range p.Elements {
@@ -742,6 +788,9 @@ func Migrate(p Profile) Profile {
 	}
 	if len(p.Protected) == 0 {
 		p.Protected = DefaultProtectedZones()
+	}
+	if len(p.CameraZones) == 0 {
+		p.CameraZones = DefaultCameraZones()
 	}
 	if len(p.Branding) == 0 {
 		p.Branding = DefaultBranding()
@@ -1099,7 +1148,7 @@ func ValidateHUDCover(p Profile) []HUDCoverViolation {
 		}
 		ex, ey, ew, eh := elementPaintBounds(e)
 		// Elements over the game picture are forbidden except allow-listed classes.
-		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && !elementInsideHUDCover(p, e) {
+		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && e.Type != TypeCamera && !elementInsideHUDCover(p, e) {
 			if rectsOverlap(ex, ey, ew, eh, win.X, winY, win.W, winH) {
 				allowed := false
 				if v, ok := e.Props["allowOverWindow"].(bool); ok && v {
@@ -1441,7 +1490,7 @@ func Validate(p Profile) error {
 			continue
 		}
 		// top frame elements must not cover the game window
-		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && !elementInsideHUDCover(p, e) {
+		if e.Type != TypePlayerHeads && e.Type != TypeLowerThird && e.Type != TypeMinimapFrame && e.Type != TypeHUDCover && e.Type != TypeCamera && !elementInsideHUDCover(p, e) {
 			// polygon shapes may be full-canvas sized but only paint inside frame; check their points.
 			if shape, _ := e.Props["shape"].(string); shape == "polygon" {
 				pts := parsePointsAny(e.Props["points"])
@@ -1486,6 +1535,23 @@ func Validate(p Profile) error {
 			}
 		}
 		if z.W < 0 || z.H < 0 || z.X < 0 || z.Y < 0 || z.X+z.W > CanvasWidth+1 || z.Y+z.H > CanvasHeight+1 {
+			return invalid("%s: zone out of canvas bounds", where)
+		}
+	}
+
+	cameraZoneIDs := map[string]bool{}
+	for i, z := range p.CameraZones {
+		where := fmt.Sprintf("cameraZones[%d]", i)
+		if strings.TrimSpace(z.ID) == "" || cameraZoneIDs[z.ID] {
+			return invalid("%s: id is required and must be unique", where)
+		}
+		cameraZoneIDs[z.ID] = true
+		for name, v := range map[string]float64{"x": z.X, "y": z.Y, "w": z.W, "h": z.H} {
+			if !fin(v) {
+				return invalid("%s: %s must be finite", where, name)
+			}
+		}
+		if z.W <= 0 || z.H <= 0 || z.X < 0 || z.Y < 0 || z.X+z.W > CanvasWidth+1 || z.Y+z.H > CanvasHeight+1 {
 			return invalid("%s: zone out of canvas bounds", where)
 		}
 	}

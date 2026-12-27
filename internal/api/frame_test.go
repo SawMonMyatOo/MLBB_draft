@@ -158,6 +158,7 @@ func TestFramePublicReadsAndAuth(t *testing.T) {
 		{http.MethodPost, "/api/series/reset", nil},
 		{http.MethodPost, "/api/casters", map[string]any{"name": "Mia"}},
 		{http.MethodPatch, "/api/casters/settings", map[string]any{"autoShowSec": 5}},
+		{http.MethodPatch, "/api/casters/corner-tag", map[string]any{"name": "Mia", "visible": true}},
 		{http.MethodPost, "/api/casters/show", nil},
 		{http.MethodPost, "/api/casters/hide", nil},
 		{http.MethodPatch, "/api/casters/c-1", map[string]any{"name": "Y"}},
@@ -1013,6 +1014,44 @@ func TestCastersAPIAndAutoShow(t *testing.T) {
 	if fp = getFrame(t, env); fp.CasterShow.Visible || len(fp.Casters) != 0 {
 		t.Fatalf("frame casters after hide = %+v", fp.Casters)
 	}
+
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"name": "Mia Lee", "visible": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("show corner tag = %d %s", resp.StatusCode, b)
+	}
+	if fp = getFrame(t, env); !fp.CasterShow.CornerTagVisible || fp.CasterShow.CornerTagName != "Mia Lee" {
+		t.Fatalf("corner tag was not published: %+v", fp.CasterShow)
+	}
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"name": "", "visible": true})
+	expectError(t, resp, b, http.StatusBadRequest, "BAD_REQUEST")
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"name": "Mia Lee", "visible": false})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("hide corner tag = %d %s", resp.StatusCode, b)
+	}
+	if fp = getFrame(t, env); fp.CasterShow.CornerTagVisible || fp.CasterShow.CornerTagName != "Mia Lee" {
+		t.Fatalf("corner tag hide did not preserve its name: %+v", fp.CasterShow)
+	}
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"casterId": ids[0], "visible": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("select first caster = %d %s", resp.StatusCode, b)
+	}
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"casterId": ids[1], "visible": true})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("select second caster = %d %s", resp.StatusCode, b)
+	}
+	if fp = getFrame(t, env); fp.CasterShow.CornerTagCasterID != ids[1] ||
+		fp.CasterShow.CornerTagName != "Caster 2" || !fp.CasterShow.CornerTagVisible {
+		t.Fatalf("selected caster was not exclusive/current: %+v", fp.CasterShow)
+	}
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/"+ids[1], "", map[string]any{"name": "Caster Two"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename selected caster = %d %s", resp.StatusCode, b)
+	}
+	if fp = getFrame(t, env); fp.CasterShow.CornerTagName != "Caster Two" {
+		t.Fatalf("selected caster tag name was not updated: %+v", fp.CasterShow)
+	}
+	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/corner-tag", "", map[string]any{"casterId": "c-missing", "visible": true})
+	expectError(t, resp, b, http.StatusNotFound, "CASTER_NOT_FOUND")
 
 	// Auto-show for N seconds when the game number changes.
 	resp, b = doJSON(t, http.MethodPatch, base+"/api/casters/settings", "", map[string]any{"autoShowSec": 20})

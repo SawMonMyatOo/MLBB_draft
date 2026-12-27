@@ -2872,7 +2872,7 @@
     var host = $('portraitMissingList');
     clear(host);
     if (!missing.length) {
-      host.appendChild(el('p', 'hint', 'No missing portraits. Use “Fetch all” to re-check official and wiki sources.'));
+      host.appendChild(el('p', 'hint', 'No missing portraits. Use “Fetch all” to re-check the Fandom wiki.'));
       updatePortraitSelectedButton();
       return;
     }
@@ -3000,6 +3000,13 @@
     body.appendChild(roles);
     body.appendChild(el('div', 'hc-lanes', (hero.lanes && hero.lanes.length) ? hero.lanes.join(' · ') : 'No lanes set'));
     if (heroNeedsPortrait(hero)) body.appendChild(el('span', 'icon-only-chip', 'ICON ONLY'));
+    var pres = hero.portraitResolution || null;
+    var pShort = pres && pres.w && pres.h ? Math.min(Number(pres.w), Number(pres.h)) : 0;
+    var lowRes = !!hero.lowRes || (pShort > 0 && pShort < 600);
+    if (pres && pres.w && pres.h) {
+      body.appendChild(el('div', 'hc-res', pres.w + ' × ' + pres.h + (lowRes ? ' · LOW-RES' : '')));
+    }
+    if (lowRes) body.appendChild(el('span', 'hc-lowres', 'LOW-RES ⚠'));
     main.appendChild(body);
     if (hero.needsTier) card.classList.add('needs-tier');
     main.addEventListener('click', function () {
@@ -3031,6 +3038,15 @@
       deleteHero(hero);
     });
     actions.appendChild(edit);
+    if (heroNeedsPortrait(hero) || lowRes) {
+      var refetch = el('button', 'btn btn-gold', 'Re-fetch portrait');
+      refetch.type = 'button';
+      refetch.disabled = portraitJob.busy;
+      refetch.addEventListener('click', function () {
+        startPortraitFetch('selected', [Number(hero.id)], true);
+      });
+      actions.appendChild(refetch);
+    }
     actions.appendChild(del);
     card.appendChild(actions);
     return card;
@@ -3100,10 +3116,19 @@
   function updateHeroPreview() {
     var x = clampInt($('heroCropX').value, 0, 100, 50);
     var y = clampInt($('heroCropY').value, 0, 100, 50);
+    var z = clampInt($('heroCropZoom') ? $('heroCropZoom').value : 100, 100, 250, 100) / 100;
     setText($('heroCropXVal'), x + '%');
     setText($('heroCropYVal'), y + '%');
+    setText($('heroCropZoomVal'), z.toFixed(2) + '×');
+    if (heroCropDraft) {
+      heroCropDraft[heroCropUsage] = { x: x, y: y, zoom: z };
+    }
     var img = $('heroPreviewImg');
-    if (!img.hidden) img.style.objectPosition = x + '% ' + y + '%';
+    if (img && !img.hidden) {
+      img.style.objectPosition = x + '% ' + y + '%';
+      img.style.transform = 'scale(' + z + ')';
+    }
+    renderHeroCropPreviews();
   }
 
   function updateHeroAvatarPreview(hero) {
@@ -3138,13 +3163,17 @@
     var lanes = (hero && hero.lanes) || [];
     var boxes = $('heroLanes').querySelectorAll('input[type="checkbox"]');
     for (var i = 0; i < boxes.length; i++) boxes[i].checked = lanes.indexOf(boxes[i].value) >= 0;
-    $('heroCropX').value = hero && typeof hero.cropX === 'number' ? Math.round(hero.cropX) : 50;
-    $('heroCropY').value = hero && typeof hero.cropY === 'number' ? Math.round(hero.cropY) : 50;
+    heroCropDraft = defaultHeroCrops(hero);
+    heroCropUsage = 'loading';
+    setVal($('heroCropUsage'), 'loading');
+    $('heroCropX').value = Math.round(heroCropDraft.loading.x);
+    $('heroCropY').value = Math.round(heroCropDraft.loading.y);
+    $('heroCropZoom').value = Math.round(heroCropDraft.loading.zoom * 100);
     $('heroFile').value = '';
     $('heroImageUrl').value = '';
     $('heroImageHint').textContent = hero
-      ? 'Upload a new icon or paste an image link to replace both image variants. Leave both empty to keep the current image.'
-      : 'Optional. Downloaded, resized and stored locally (avatar ≤ 256 px, portrait ≤ 640 px).';
+      ? 'Upload a new image or paste a link to replace both variants. Edit the resize crop with the live previews below before saving; leave both empty to keep the current image.'
+      : 'Optional. Downloaded, resized and stored locally (avatar ≤ 256 px, portrait ≤ 1280 px). Edit the resize crop with the live previews before saving.';
     if ($('heroTierHint')) $('heroTierHint').hidden = !(hero && hero.needsTier);
     renderHeroInfo(hero);
     var img = $('heroPreviewImg');
@@ -3156,15 +3185,13 @@
     img.hidden = !ok;
     if (ok) {
       img.src = url;
-      img.style.objectPosition = DraftKit.cropPosition({
-        cropX: toInt($('heroCropX').value, 50),
-        cropY: toInt($('heroCropY').value, 50)
-      });
     } else {
       img.removeAttribute('src');
     }
-    updateHeroPreview();
+    syncHeroCropInputs();
+    renderHeroCropPreviews();
     updateHeroAvatarPreview(hero || null);
+    updateHeroResizeInfo();
     heroError('');
     $('heroModal').hidden = false;
     setTimeout(function () {
@@ -3213,6 +3240,8 @@
   function closeHeroModal() {
     $('heroModal').hidden = true;
     heroEditing = null;
+    heroCropDraft = null;
+    heroCropDrag = null;
     $('heroFile').value = '';
     revokeHeroPreview();
   }
@@ -3249,6 +3278,14 @@
       return;
     }
     heroError('');
+    if (heroCropDraft) {
+      heroCropDraft[heroCropUsage] = {
+        x: clampInt($('heroCropX').value, 0, 100, 50),
+        y: clampInt($('heroCropY').value, 0, 100, 50),
+        zoom: clampInt($('heroCropZoom').value, 100, 250, 100) / 100
+      };
+    }
+    var crops = heroCropDraft || defaultHeroCrops(editing);
     var file = $('heroFile').files && $('heroFile').files[0];
     var imageUrl = $('heroImageUrl').value.trim();
     var body;
@@ -3261,9 +3298,10 @@
       body.append('lanes', lanes.join(','));
       body.append('cropX', String(cropX));
       body.append('cropY', String(cropY));
+      body.append('crops', JSON.stringify(crops));
       body.append('file', file);
     } else {
-      body = { name: name, role: role, role2: role2, tier: tier, lanes: lanes, cropX: cropX, cropY: cropY };
+      body = { name: name, role: role, role2: role2, tier: tier, lanes: lanes, cropX: cropX, cropY: cropY, crops: crops };
       if (imageUrl) body.imageUrl = imageUrl;
     }
     var path = editing ? '/api/heroes/' + encodeURIComponent(String(editing.id)) : '/api/heroes';
@@ -4469,6 +4507,7 @@ function openSyncModal() {
     }
     updateHeroPreview();
     updateHeroAvatarPreview(heroEditing);
+    updateHeroResizeInfo();
   }
 
   function previewHeroFile(file) {
@@ -4498,6 +4537,7 @@ function openSyncModal() {
     if (av && afb) { av.src = url; av.hidden = false; afb.hidden = true; }
     setText($('heroImageKind'), 'New upload — saved as both avatar and portrait');
     updateHeroPreview();
+    updateHeroResizeInfo();
   }
 
   function spellFallbackLetter() {
@@ -4576,6 +4616,7 @@ function openSyncModal() {
     renderSpells(st);
     syncTournament(st);
     syncDisplay(st);
+    syncLoadingSettings(st);
     renderData(st);
     headsFromStore();
     renderHeadsLive();
@@ -6147,6 +6188,7 @@ function openSyncModal() {
     on('heroPreviewImg', 'error', function () {
       $('heroPreviewImg').hidden = true;
       $('heroPreviewFb').hidden = false;
+      updateHeroResizeInfo();
     });
     on('heroModal', 'click', function (ev) {
       if (ev.target === $('heroModal')) closeHeroModal();
@@ -6201,6 +6243,9 @@ function openSyncModal() {
     on('btnCopyFrame', 'click', function () {
       copyUrl($('frameUrl'));
     });
+
+    // --- Seventh follow-up: loading, role icons, crops, screens ---
+    wireSeventh();
 
     // --- Broadcast Frame editor ---
     wireFrameEditor();
@@ -6293,6 +6338,937 @@ function openSyncModal() {
     });
   }
 
+
+  // ---------------------------------------------------------------------
+  // Seventh follow-up: loading screen options + preflight, role icons,
+  // hero crop picker and the /screen operator panel.
+  // ---------------------------------------------------------------------
+  var loadPending = false;
+  var roleIconsLoaded = false;
+  var roleIconsData = null;
+  var scrPayload = null;
+  var scrContentMode = '';
+  var scrCdHintTimer = 0;
+  var heroCropDraft = null;
+  var heroCropUsage = 'loading';
+  var heroCropDrag = null;
+
+  function setInp(node, value) {
+    if (node && document.activeElement !== node) setVal(node, value);
+  }
+
+  function reloadLoadingPreview() {
+    var fr = $('loadingPreview');
+    if (fr) fr.src = '/loading?t=' + Date.now();
+  }
+
+  function syncLoadingSettings(st) {
+    var s = (st && st.settings) || {};
+    setInp($('loadLayout'), s.loadingLayout || 'split');
+    setInp($('loadFit'), s.loadingFit || 'cover');
+    setInp($('loadPlayer'), s.loadingPlayer || 'overlay');
+    setInp($('loadHeroZone'), String(Number(s.loadingHeroZone) || 0));
+    setInp($('loadGap'), String(Number(s.loadingGap) || 0));
+    setInp($('loadMargin'), String(Number(s.loadingMargin) || 0));
+    setInp($('loadNameSize'), String(Number(s.loadingNameSize) || 0));
+    var rl = $('loadRoleLabel');
+    if (rl && document.activeElement !== rl) rl.checked = !!s.loadingRoleLabel;
+    renderLoadingPreflight();
+  }
+
+  function saveLoadingSettings(reset) {
+    var btn = $('btnSaveLoading');
+    if (busy(btn) || loadPending) return;
+    var patch;
+    if (reset) {
+      patch = {
+        loadingLayout: 'split', loadingFit: 'cover', loadingPlayer: 'overlay',
+        loadingHeroZone: 0, loadingGap: 0, loadingMargin: 0, loadingNameSize: 0, loadingRoleLabel: false
+      };
+    } else {
+      patch = {
+        loadingLayout: $('loadLayout').value,
+        loadingFit: $('loadFit').value,
+        loadingPlayer: $('loadPlayer').value,
+        loadingHeroZone: clampInt($('loadHeroZone').value, 0, 92, 0),
+        loadingGap: clampInt($('loadGap').value, 0, 60, 0),
+        loadingMargin: clampInt($('loadMargin').value, 0, 200, 0),
+        loadingNameSize: clampInt($('loadNameSize').value, 0, 64, 0),
+        loadingRoleLabel: !!$('loadRoleLabel').checked
+      };
+    }
+    loadPending = true;
+    if (!reset) setBusy(btn, true);
+    api('PATCH', '/api/settings', patch).then(function () {
+      toast(reset ? 'Loading options reset' : 'Loading options saved', 'ok');
+      reloadLoadingPreview();
+    }).catch(fail).then(function () {
+      loadPending = false;
+      setBusy(btn, false);
+    });
+  }
+
+  function renderLoadingPreflight() {
+    var host = $('loadPreflightList');
+    if (!host) return;
+    clear(host);
+    var heroes = (store && store.heroes) || [];
+    if (!heroes.length) {
+      host.appendChild(el('p', 'hint', 'No heroes in the pool yet.'));
+      return;
+    }
+    var sizes = (scrPayload && scrPayload.renditionSizes) || {};
+    var target = sizes.loading || { w: 344, h: 940 };
+    for (var i = 0; i < heroes.length; i++) {
+      (function (hero) {
+        var res = hero.portraitResolution || null;
+        var rw = res && res.w ? Number(res.w) : 0;
+        var rh = res && res.h ? Number(res.h) : 0;
+        var ratio = rw > 0 && rh > 0 ? Math.min(rw / target.w, rh / target.h) : 0;
+        var low = !!(hero.lowRes || (rw > 0 && rh > 0 && (ratio < 1 || Math.min(rw, rh) < 600)));
+        var row = el('div', 'pf-row' + (low ? ' low' : ''));
+        row.appendChild(el('span', 'pf-name', hero.name || 'Unnamed'));
+        row.appendChild(el('span', 'pf-res', rw && rh ? (rw + ' × ' + rh) : 'no portrait'));
+        row.appendChild(el('span', 'pf-target', 'target ' + target.w + ' × ' + target.h));
+        row.appendChild(el('span', 'pf-ratio', ratio > 0 ? (ratio.toFixed(2) + '×') : '—'));
+        row.appendChild(el('span', 'pf-flag ' + (low ? 'bad' : 'ok'), low ? 'LOW-RES ⚠' : '✓ OK'));
+        var fix = el('button', 'btn btn-ghost btn-sm', low ? 'Fix (re-fetch)' : 'Re-fetch');
+        fix.type = 'button';
+        fix.disabled = portraitJob.busy;
+        fix.addEventListener('click', function () {
+          startPortraitFetch('selected', [Number(hero.id)], true);
+        });
+        row.appendChild(fix);
+        host.appendChild(row);
+      })(heroes[i]);
+    }
+  }
+
+  // --- Role icons ---
+  function loadRoleIcons() {
+    api('GET', '/api/role-icons').then(function (data) {
+      roleIconsData = data || {};
+      roleIconsLoaded = true;
+      renderRoleIcons();
+    }).catch(function () { /* ignore */ });
+  }
+
+  function renderRoleIcons() {
+    var host = $('roleIconList');
+    if (!host || !roleIconsData) return;
+    clear(host);
+    var roles = roleIconsData.roles || [];
+    var items = roleIconsData.items || [];
+    setText($('roleIconsNote'), roleIconsData.note || '');
+    for (var i = 0; i < roles.length; i++) {
+      (function (r) {
+        var row = el('div', 'role-icon-row');
+        var img = document.createElement('img');
+        img.alt = r.key || '';
+        img.decoding = 'async';
+        img.src = DraftKit.isSafeUrl(r.url) ? r.url : '';
+        row.appendChild(img);
+        var meta = el('div', 'role-icon-meta');
+        meta.appendChild(el('div', 'role-icon-name', r.key || r.slug));
+        meta.appendChild(el('span', 'role-icon-kind', (r.kind || '') + ' · ' + (r.source || 'bundled')));
+        row.appendChild(meta);
+        var sel = document.createElement('select');
+        sel.className = 'inp inp-sm';
+        var optNone = document.createElement('option');
+        optNone.value = '';
+        optNone.textContent = 'Use fallback / imported';
+        sel.appendChild(optNone);
+        for (var j = 0; j < items.length; j++) {
+          var it = items[j] || {};
+          var opt = document.createElement('option');
+          opt.value = it.id || '';
+          opt.textContent = it.name || it.id || 'icon';
+          if (r.media && it.id === r.media) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', function () {
+          saveRoleIcon(r.slug, sel.value, sel);
+        });
+        row.appendChild(sel);
+        host.appendChild(row);
+      })(roles[i]);
+    }
+  }
+
+  function saveRoleIcon(slug, mediaId, sel) {
+    var map = {};
+    var roles = (roleIconsData && roleIconsData.roles) || [];
+    for (var i = 0; i < roles.length; i++) {
+      var r = roles[i];
+      if (r.slug === slug) continue;
+      if (r.source === 'uploaded' && r.media) map[r.slug] = r.media;
+    }
+    if (mediaId) map[slug] = mediaId;
+    api('PUT', '/api/role-icons', { icons: map }).then(function (res) {
+      if (res && res.view) {
+        roleIconsData = res.view;
+        renderRoleIcons();
+      }
+      toast('Role icons saved', 'ok');
+    }).catch(function (err) {
+      fail(err);
+      loadRoleIcons();
+    });
+  }
+
+  function uploadRolePack() {
+    var input = $('rolePackFile');
+    var f = input.files && input.files[0];
+    if (!f) {
+      toast('Choose a ZIP icon pack first.', 'warn');
+      return;
+    }
+    var btn = $('btnUploadRolePack');
+    if (busy(btn)) return;
+    var fd = new FormData();
+    fd.append('file', f, f.name);
+    setBusy(btn, true);
+    api('POST', '/api/role-icons/pack', fd).then(function (res) {
+      if (res && res.view) {
+        roleIconsData = res.view;
+        renderRoleIcons();
+      }
+      input.value = '';
+      toast('Icon pack imported', 'ok');
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  // --- Hero crop picker ---
+  function defaultHeroCrops(hero) {
+    var base = {
+      x: hero && typeof hero.cropX === 'number' ? hero.cropX : 50,
+      y: hero && typeof hero.cropY === 'number' ? hero.cropY : 50,
+      zoom: 1
+    };
+    var out = {};
+    var src = (hero && hero.crops) || {};
+    var usages = ['loading', 'pick', 'ban'];
+    for (var i = 0; i < usages.length; i++) {
+      var c = src[usages[i]];
+      out[usages[i]] = c ? { x: Number(c.x) || 0, y: Number(c.y) || 0, zoom: Math.max(1, Number(c.zoom) || 1) } : { x: base.x, y: base.y, zoom: 1 };
+    }
+    return out;
+  }
+
+  function heroCropArt() {
+    if (!$('heroPreviewImg').hidden && $('heroPreviewImg').getAttribute('src')) return $('heroPreviewImg').getAttribute('src');
+    return heroArtForEdit(heroEditing);
+  }
+
+  function renderHeroCropPreviews() {
+    var host = $('heroCropPreviews');
+    if (!host || !heroCropDraft) return;
+    clear(host);
+    var url = heroCropArt();
+    var ok = !!url && DraftKit.isSafeUrl(url);
+    var shapes = [['loading', 'Loading'], ['pick', 'Pick'], ['ban', 'Ban']];
+    for (var i = 0; i < shapes.length; i++) {
+      var key = shapes[i][0];
+      var c = heroCropDraft[key];
+      var box = el('div', 'crop-prev crop-prev-' + key + (key === heroCropUsage ? ' active' : ''));
+      box.title = 'Edit ' + shapes[i][1] + ' crop';
+      var img = document.createElement('img');
+      img.alt = shapes[i][1] + ' crop preview';
+      img.decoding = 'async';
+      if (ok) {
+        img.src = url;
+        img.style.objectPosition = c.x + '% ' + c.y + '%';
+        img.style.transform = 'scale(' + (c.zoom || 1) + ')';
+      }
+      box.appendChild(img);
+      box.appendChild(el('span', 'crop-prev-label', shapes[i][1] + ' ' + Math.round(c.x) + '/' + Math.round(c.y) + ' ' + (c.zoom || 1).toFixed(2) + '×'));
+      (function (usage) {
+        box.addEventListener('click', function () {
+          $('heroCropUsage').value = usage;
+          onHeroCropUsageChange();
+        });
+      })(key);
+      host.appendChild(box);
+    }
+  }
+
+  function syncHeroCropInputs() {
+    if (!heroCropDraft) return;
+    var c = heroCropDraft[heroCropUsage] || { x: 50, y: 50, zoom: 1 };
+    $('heroCropX').value = Math.round(c.x);
+    $('heroCropY').value = Math.round(c.y);
+    $('heroCropZoom').value = Math.round((c.zoom || 1) * 100);
+    setText($('heroCropXVal'), Math.round(c.x) + '%');
+    setText($('heroCropYVal'), Math.round(c.y) + '%');
+    setText($('heroCropZoomVal'), (c.zoom || 1).toFixed(2) + '×');
+    var img = $('heroPreviewImg');
+    if (img && !img.hidden) {
+      img.style.objectPosition = Math.round(c.x) + '% ' + Math.round(c.y) + '%';
+      img.style.transform = 'scale(' + (c.zoom || 1) + ')';
+    }
+  }
+
+  function onHeroCropUsageChange() {
+    if (!heroCropDraft) return;
+    heroCropUsage = $('heroCropUsage').value;
+    if (heroCropUsage !== 'loading' && heroCropUsage !== 'pick' && heroCropUsage !== 'ban') heroCropUsage = 'loading';
+    syncHeroCropInputs();
+    renderHeroCropPreviews();
+  }
+
+  function faceFocus() {
+    if (!heroCropDraft) return;
+    // Heuristic face focus for MLBB hero portraits: upper-middle, slightly zoomed.
+    heroCropDraft[heroCropUsage] = { x: 50, y: 28, zoom: 1.2 };
+    syncHeroCropInputs();
+    renderHeroCropPreviews();
+  }
+
+  function resetHeroCrop() {
+    if (!heroCropDraft) return;
+    heroCropDraft[heroCropUsage] = { x: 50, y: 50, zoom: 1 };
+    syncHeroCropInputs();
+    renderHeroCropPreviews();
+  }
+
+  // updateHeroResizeInfo explains how the source image will be stored and
+  // shown, next to the live preview, before the operator saves the hero.
+  function updateHeroResizeInfo() {
+    var info = $('heroResizeInfo');
+    if (!info) return;
+    var img = $('heroPreviewImg');
+    if (!img || img.hidden || !img.getAttribute('src')) {
+      info.textContent = 'Choose or fetch a portrait to preview its stored resize.';
+      return;
+    }
+    var nw = img.naturalWidth || 0;
+    var nh = img.naturalHeight || 0;
+    if (!nw || !nh) {
+      info.textContent = 'Resize preview: the portrait is fitted to 1280 px on its long side (never upscaled); cards use the per-usage crops below.';
+      return;
+    }
+    var scale = Math.min(1, 1280 / Math.max(nw, nh));
+    var ow = Math.max(1, Math.round(nw * scale));
+    var oh = Math.max(1, Math.round(nh * scale));
+    var low = Math.min(ow, oh) < 600 ? ' · LOW-RES (short side under 600 px)' : '';
+    info.textContent = 'Source ' + nw + ' × ' + nh + ' px → stored ' + ow + ' × ' + oh + ' px WebP (fitted, never upscaled)' + low + '. Cards render the crops below without upscaling.';
+  }
+
+  // Drag on the main preview to reposition the crop for the selected usage.
+  function startHeroCropDrag(ev) {
+    if (!heroCropDraft) return;
+    if (typeof ev.button === 'number' && ev.button !== 0) return;
+    var img = $('heroPreviewImg');
+    var box = $('heroCropBox');
+    if (!img || !box || img.hidden) return;
+    var c = heroCropDraft[heroCropUsage] || { x: 50, y: 50, zoom: 1 };
+    heroCropDrag = {
+      id: ev.pointerId, clientX: ev.clientX, clientY: ev.clientY,
+      startX: c.x, startY: c.y, zoom: Math.max(1, c.zoom || 1),
+      width: Math.max(1, box.clientWidth || 1), height: Math.max(1, box.clientHeight || 1)
+    };
+    try {
+      if (img.setPointerCapture) img.setPointerCapture(ev.pointerId);
+    } catch (capErr) {
+      /* pointer capture is optional */
+    }
+    if (ev.preventDefault) ev.preventDefault();
+  }
+
+  function moveHeroCropDrag(ev) {
+    var d = heroCropDrag;
+    if (!d || ev.pointerId !== d.id || !heroCropDraft) return;
+    var nx = clampInt(Math.round(d.startX - ((ev.clientX - d.clientX) / d.width) * (100 / d.zoom)), 0, 100, 50);
+    var ny = clampInt(Math.round(d.startY - ((ev.clientY - d.clientY) / d.height) * (100 / d.zoom)), 0, 100, 50);
+    heroCropDraft[heroCropUsage] = { x: nx, y: ny, zoom: d.zoom };
+    syncHeroCropInputs();
+    renderHeroCropPreviews();
+    if (ev.preventDefault) ev.preventDefault();
+  }
+
+  function endHeroCropDrag(ev) {
+    if (heroCropDrag && ev.pointerId === heroCropDrag.id) heroCropDrag = null;
+  }
+
+  // --- Screens operator panel ---
+  function rpc(path, method, body) {
+    return api(method, path, body === undefined ? {} : body).then(function (res) {
+      if (res && res.screen) applyScreenPayload(res.screen);
+      return res;
+    });
+  }
+
+  function applyScreenPayload(p) {
+    if (!p || !p.state) return;
+    scrPayload = p;
+    var sc = p.state;
+    var cd = sc.countdown || {};
+    var mode = p.mode || sc.mode || 'starting';
+    var modeBtns = document.querySelectorAll('[data-screen-mode]');
+    for (var i = 0; i < modeBtns.length; i++) {
+      var m = modeBtns[i].getAttribute('data-screen-mode');
+      modeBtns[i].classList.toggle('active', m === mode);
+    }
+    var rem = 0;
+    if (cd.status === 'running' && cd.endsAtMs) rem = Math.max(0, cd.endsAtMs - (Number(p.serverNowMs) || Date.now()));
+    else if (cd.status === 'paused') rem = Number(cd.remainingMs) || 0;
+    else rem = Number(cd.durationMs) || 0;
+    var total = Math.max(0, Math.ceil(rem / 1000));
+    var hh = Math.floor(total / 3600), mm = Math.floor((total % 3600) / 60), ss = total % 60;
+    function p2(n) { return n < 10 ? '0' + n : String(n); }
+    setText($('scrCdState'), String(cd.status || 'idle').toUpperCase() + ' · ' + p2(hh) + ':' + p2(mm) + ':' + p2(ss) + (cd.label ? ' · ' + cd.label : ''));
+    renderScreenPresets(sc.presets || []);
+    renderScreenSchedule(sc.schedule || []);
+    renderScreenTicker(sc.ticker || []);
+    renderScreenSocials(sc.socials || []);
+    syncScreenBackground(sc, p);
+    var selMode = $('scrContentMode').value || 'starting';
+    if (selMode !== scrContentMode || !scrContentMode) fillScreenContent(selMode, p);
+  }
+
+  function fillScreenContent(mode, p) {
+    var content = (p && p.content) || {};
+    var sc = (p && p.state) || {};
+    var c = content[mode] || (sc.content && sc.content[mode]) || {};
+    scrContentMode = mode;
+    setVal($('scrHeadline'), c.headline || '');
+    setVal($('scrSubText'), c.subText || '');
+    setVal($('scrLiveLabel'), c.liveInLabel || 'LIVE IN');
+    setVal($('scrCountdownStyle'), c.countdownStyle || 'digits-bar');
+    setVal($('scrUpNextSource'), c.upNextSource || 'teams');
+    setVal($('scrTickerSpeed'), String(Number(c.tickerSpeed) || 90));
+    setVal($('scrOnZeroText'), c.onZeroText || 'WE ARE LIVE');
+    setVal($('scrOnZeroHold'), String(c.onZeroHoldSec === undefined || c.onZeroHoldSec === null ? 6 : c.onZeroHoldSec));
+    setVal($('scrOnZeroAfter'), c.onZeroAfter || 'hold');
+    setVal($('scrOnZeroSound'), c.onZeroSound || '');
+    setVal($('scrOnZeroObs'), c.onZeroObsScene || '');
+    $('scrShowHeader').checked = c.showHeader !== false;
+    $('scrShowHeadline').checked = c.showHeadline !== false;
+    $('scrShowCountdown').checked = c.showCountdown !== false;
+    $('scrShowLast10').checked = c.showLast10 !== false;
+    $('scrShowUpNext').checked = c.showUpNext !== false;
+    $('scrShowSchedule').checked = c.showSchedule !== false;
+    $('scrShowCasters').checked = c.showCasters !== false;
+    $('scrShowSponsors').checked = c.showSponsors !== false;
+    $('scrShowSocials').checked = c.showSocials !== false;
+    $('scrShowTicker').checked = c.showTicker !== false;
+    $('scrShowPause').checked = c.showPause === true;
+    $('scrShowCredits').checked = c.showCredits === true || c.credits === true;
+  }
+
+  function saveScreenContent() {
+    var btn = $('btnSaveScrContent');
+    if (busy(btn)) return;
+    var mode = $('scrContentMode').value || 'starting';
+    var c = {
+      headline: $('scrHeadline').value,
+      subText: $('scrSubText').value,
+      liveInLabel: $('scrLiveLabel').value,
+      countdownStyle: $('scrCountdownStyle').value,
+      upNextSource: $('scrUpNextSource').value,
+      tickerSpeed: clampInt($('scrTickerSpeed').value, 20, 400, 90),
+      onZeroText: $('scrOnZeroText').value,
+      onZeroHoldSec: clampInt($('scrOnZeroHold').value, 0, 120, 6),
+      onZeroAfter: $('scrOnZeroAfter').value,
+      onZeroSound: $('scrOnZeroSound').value,
+      onZeroObsScene: $('scrOnZeroObs').value,
+      showHeader: $('scrShowHeader').checked,
+      showHeadline: $('scrShowHeadline').checked,
+      showCountdown: $('scrShowCountdown').checked,
+      showLast10: $('scrShowLast10').checked,
+      showPause: $('scrShowPause').checked,
+      showUpNext: $('scrShowUpNext').checked,
+      showSchedule: $('scrShowSchedule').checked,
+      showCasters: $('scrShowCasters').checked,
+      showSponsors: $('scrShowSponsors').checked,
+      showSocials: $('scrShowSocials').checked,
+      showTicker: $('scrShowTicker').checked,
+      credits: $('scrShowCredits').checked
+    };
+    var body = { content: {} };
+    body.content[mode] = c;
+    setBusy(btn, true);
+    rpc('/api/screen/content', 'PUT', body).then(function () {
+      toast('Screen content saved', 'ok');
+    }).catch(fail).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function parseDurationText(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return 0;
+    var parts = s.split(':');
+    if (parts.length === 2) parts.unshift('0');
+    if (parts.length !== 3) return NaN;
+    var h = Number(parts[0]), m = Number(parts[1]), sec = Number(parts[2]);
+    if (!isFinite(h) || !isFinite(m) || !isFinite(sec) || m < 0 || m > 59 || sec < 0 || sec > 59 || h < 0) return NaN;
+    if (String(parts[0]).indexOf('.') >= 0 || String(parts[1]).indexOf('.') >= 0 || String(parts[2]).indexOf('.') >= 0) return NaN;
+    if (parts[1].length !== 2 || parts[2].length !== 2) return NaN;
+    return ((h * 60 + m) * 60 + sec) * 1000;
+  }
+
+  function setScreenCountdownDuration() {
+    var ms = parseDurationText($('scrCdTime').value);
+    if (isNaN(ms)) {
+      toast('Duration must be HH:MM:SS (e.g. 00:15:00)', 'warn');
+      return;
+    }
+    rpc('/api/screen/countdown/set', 'POST', { kind: 'duration', durationMs: ms }).then(function () {
+      toast('Countdown duration set', 'ok');
+    }).catch(screenActionFail);
+  }
+
+  function setScreenCountdownTarget() {
+    var time = String($('scrCdTarget').value || '').trim();
+    if (!time) {
+      toast('Enter a target clock time (HH:MM)', 'warn');
+      return;
+    }
+    rpc('/api/screen/countdown/set', 'POST', {
+      kind: 'target', time: time, date: String($('scrCdDate').value || '').trim(),
+      tz: String($('scrCdTZ').value || '').trim()
+    }).then(function () {
+      toast('Countdown target set', 'ok');
+    }).catch(screenActionFail);
+  }
+
+  function screenActionFail(err) {
+    if (err && err.auth) return;
+    var code = (err && err.code) || '';
+    if (code === 'INVALID_TIME' || code === 'TIME_OUT_OF_RANGE') {
+      toast((err.message || 'Invalid time') + (code === 'INVALID_TIME' ? ' (use HH:MM, optional YYYY-MM-DD)' : ''), 'warn');
+      return;
+    }
+    fail(err);
+  }
+
+  function screenCountdownAction(action, body) {
+    rpc('/api/screen/countdown/' + action, 'POST', body || {}).then(function () {
+      if (action === 'start' || action === 'resume' || action === 'pause' || action === 'reset' || action === 'skip') {
+        toast('Countdown ' + action, 'ok');
+      }
+    }).catch(screenActionFail);
+  }
+
+  function screenAdd(deltaMin) {
+    rpc('/api/screen/countdown/add', 'POST', { deltaMs: deltaMin * 60000 }).catch(screenActionFail);
+  }
+
+  function saveScreenPreset() {
+    var name = String($('scrPresetName').value || '').trim();
+    if (!name) {
+      toast('Give the preset a name first.', 'warn');
+      return;
+    }
+    var p = { name: name, kind: 'duration', durationMs: parseDurationText($('scrCdTime').value), mode: $('scrContentMode').value || 'starting', label: $('scrLiveLabel').value || 'LIVE IN' };
+    if (isNaN(p.durationMs)) {
+      toast('Duration must be HH:MM:SS', 'warn');
+      return;
+    }
+    rpc('/api/screen/presets', 'POST', p).then(function () {
+      $('scrPresetName').value = '';
+      toast('Preset saved', 'ok');
+    }).catch(screenActionFail);
+  }
+
+  function renderScreenPresets(list) {
+    var host = $('scrPresetList');
+    if (!host) return;
+    clear(host);
+    if (!list.length) {
+      host.appendChild(el('p', 'hint', 'No saved presets yet. Set a duration above, name it and save it here.'));
+      return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (p) {
+        var row = el('div', 'scr-row');
+        var ms = Number(p.durationMs) || 0;
+        var secs = Math.round(ms / 1000);
+        var meta = el('div', 'scr-row-main');
+        meta.appendChild(el('b', '', p.name || 'Preset'));
+        meta.appendChild(el('span', 'hint', ' ' + (p.kind === 'target' ? (p.time || '') + (p.date ? ' ' + p.date : '') : Math.floor(secs / 60) + ':' + ('0' + (secs % 60)).slice(-2)) + (p.mode ? ' · ' + p.mode : '') + (p.label ? ' · ' + p.label : '')));
+        row.appendChild(meta);
+        var start = el('button', 'btn btn-gold btn-sm', 'Start');
+        start.type = 'button';
+        start.addEventListener('click', function () {
+          rpc('/api/screen/presets/' + encodeURIComponent(p.id) + '/start', 'POST', {}).then(function () {
+            toast('Preset started', 'ok');
+          }).catch(screenActionFail);
+        });
+        row.appendChild(start);
+        var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+        del.type = 'button';
+        del.addEventListener('click', function () {
+          rpc('/api/screen/presets/' + encodeURIComponent(p.id), 'DELETE').catch(fail);
+        });
+        row.appendChild(del);
+        host.appendChild(row);
+      })(list[i]);
+    }
+  }
+
+  // --- Schedule ---
+  function renderScreenSchedule(list) {
+    var host = $('scrScheduleList');
+    if (!host) return;
+    clear(host);
+    setText($('scrScheduleCount'), list.length + ' / 6');
+    if (!list.length) {
+      host.appendChild(el('p', 'hint', 'No schedule items yet.'));
+      return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (it, idx) {
+        var row = el('div', 'scr-row');
+        var main = el('div', 'scr-row-main');
+        main.appendChild(el('b', '', (it.time || '--:--') + '  ' + (it.teamA || 'TBD') + ' vs ' + (it.teamB || 'TBD')));
+        main.appendChild(el('span', 'hint', ' ' + (it.stage || '') + ' · ' + (it.status || 'upcoming')));
+        row.appendChild(main);
+        var up = el('button', 'btn btn-ghost btn-sm', '↑');
+        up.type = 'button';
+        up.disabled = idx === 0;
+        up.title = 'Move up';
+        up.addEventListener('click', function () { moveScreenItem('/api/screen/schedule/reorder', list, idx, -1); });
+        row.appendChild(up);
+        var down = el('button', 'btn btn-ghost btn-sm', '↓');
+        down.type = 'button';
+        down.disabled = idx === list.length - 1;
+        down.title = 'Move down';
+        down.addEventListener('click', function () { moveScreenItem('/api/screen/schedule/reorder', list, idx, 1); });
+        row.appendChild(down);
+        var nextStatus = (it.status || 'upcoming') === 'upcoming' ? 'live' : ((it.status === 'live') ? 'done' : 'upcoming');
+        var st = el('button', 'btn btn-ghost btn-sm', nextStatus.toUpperCase());
+        st.type = 'button';
+        st.title = 'Cycle status';
+        st.addEventListener('click', function () {
+          var patch = { time: it.time || '', sortKey: it.sortKey || '', teamA: it.teamA || '', teamB: it.teamB || '', logoA: it.logoA || '', logoB: it.logoB || '', stage: it.stage || '', status: nextStatus };
+          rpc('/api/screen/schedule/' + encodeURIComponent(it.id), 'PATCH', patch).catch(fail);
+        });
+        row.appendChild(st);
+        var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+        del.type = 'button';
+        del.addEventListener('click', function () {
+          rpc('/api/screen/schedule/' + encodeURIComponent(it.id), 'DELETE').catch(fail);
+        });
+        row.appendChild(del);
+        host.appendChild(row);
+      })(list[i], i);
+    }
+  }
+
+  function moveScreenItem(path, list, idx, dir) {
+    var ids = [];
+    for (var i = 0; i < list.length; i++) ids.push(list[i].id);
+    var j = idx + dir;
+    if (j < 0 || j >= ids.length) return;
+    var tmp = ids[idx]; ids[idx] = ids[j]; ids[j] = tmp;
+    rpc(path, 'POST', { ids: ids }).catch(fail);
+  }
+
+  function addScreenSchedule() {
+    var it = {
+      time: $('scrSchTime').value.trim(), teamA: $('scrSchTeamA').value.trim(), teamB: $('scrSchTeamB').value.trim(),
+      stage: $('scrSchStage').value.trim(), status: $('scrSchStatus').value
+    };
+    if (!it.teamA && !it.teamB) {
+      toast('Enter at least one team name.', 'warn');
+      return;
+    }
+    rpc('/api/screen/schedule', 'POST', it).then(function () {
+      $('scrSchTime').value = ''; $('scrSchTeamA').value = ''; $('scrSchTeamB').value = ''; $('scrSchStage').value = '';
+      toast('Schedule item added', 'ok');
+    }).catch(fail);
+  }
+
+  function importScreenCsv(replace) {
+    var csv = $('scrCsv').value;
+    if (!csv.trim()) {
+      toast('Paste CSV rows first.', 'warn');
+      return;
+    }
+    rpc('/api/screen/schedule/csv', 'POST', { csv: csv, replace: !!replace }).then(function () {
+      $('scrCsv').value = '';
+      toast('CSV imported', 'ok');
+    }).catch(fail);
+  }
+
+  // --- Ticker & socials ---
+  function renderScreenTicker(list) {
+    var host = $('scrTickerList');
+    if (!host) return;
+    clear(host);
+    setText($('scrTickerCount'), String(list.length));
+    if (!list.length) {
+      host.appendChild(el('p', 'hint', 'No ticker messages yet.'));
+      return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (msg, idx) {
+        var row = el('div', 'scr-row');
+        row.appendChild(el('div', 'scr-row-main', msg));
+        var up = el('button', 'btn btn-ghost btn-sm', '↑');
+        up.type = 'button'; up.disabled = idx === 0;
+        up.addEventListener('click', function () { moveScreenTicker(list, idx, -1); });
+        row.appendChild(up);
+        var down = el('button', 'btn btn-ghost btn-sm', '↓');
+        down.type = 'button'; down.disabled = idx === list.length - 1;
+        down.addEventListener('click', function () { moveScreenTicker(list, idx, 1); });
+        row.appendChild(down);
+        var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+        del.type = 'button';
+        del.addEventListener('click', function () {
+          rpc('/api/screen/ticker/' + idx, 'DELETE').catch(fail);
+        });
+        row.appendChild(del);
+        host.appendChild(row);
+      })(list[i], i);
+    }
+  }
+
+  function moveScreenTicker(list, idx, dir) {
+    var out = list.slice();
+    var j = idx + dir;
+    if (j < 0 || j >= out.length) return;
+    var tmp = out[idx]; out[idx] = out[j]; out[j] = tmp;
+    rpc('/api/screen/ticker', 'PUT', { messages: out }).catch(fail);
+  }
+
+  function addScreenTicker() {
+    var input = $('scrTickerInput');
+    var text = input.value.trim();
+    if (!text) return;
+    rpc('/api/screen/ticker', 'POST', { text: text }).then(function () {
+      input.value = '';
+    }).catch(fail);
+  }
+
+  function renderScreenSocials(list) {
+    var host = $('scrSocialList');
+    if (!host) return;
+    clear(host);
+    setText($('scrSocialCount'), list.length + ' / 5');
+    if (!list.length) {
+      host.appendChild(el('p', 'hint', 'No socials yet.'));
+      return;
+    }
+    var icons = ['facebook', 'tiktok', 'youtube', 'instagram', 'x', 'discord'];
+    for (var i = 0; i < list.length; i++) {
+      (function (s, idx) {
+        var row = el('div', 'scr-row');
+        var sel = document.createElement('select');
+        sel.className = 'inp inp-sm';
+        for (var k = 0; k < icons.length; k++) {
+          var opt = document.createElement('option');
+          opt.value = icons[k]; opt.textContent = icons[k];
+          if ((s.icon || 'facebook') === icons[k]) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener('change', function () {
+          rpc('/api/screen/socials/' + encodeURIComponent(s.id), 'PATCH', { icon: sel.value, handle: s.handle || '' }).catch(fail);
+        });
+        row.appendChild(sel);
+        row.appendChild(el('div', 'scr-row-main', s.handle || ''));
+        var up = el('button', 'btn btn-ghost btn-sm', '↑');
+        up.type = 'button'; up.disabled = idx === 0;
+        up.addEventListener('click', function () { moveScreenItem('/api/screen/socials/reorder', list, idx, -1); });
+        row.appendChild(up);
+        var down = el('button', 'btn btn-ghost btn-sm', '↓');
+        down.type = 'button'; down.disabled = idx === list.length - 1;
+        down.addEventListener('click', function () { moveScreenItem('/api/screen/socials/reorder', list, idx, 1); });
+        row.appendChild(down);
+        var del = el('button', 'btn btn-danger btn-sm', 'Delete');
+        del.type = 'button';
+        del.addEventListener('click', function () {
+          rpc('/api/screen/socials/' + encodeURIComponent(s.id), 'DELETE').catch(fail);
+        });
+        row.appendChild(del);
+        host.appendChild(row);
+      })(list[i], i);
+    }
+  }
+
+  function addScreenSocial() {
+    var handle = $('scrSocialHandle').value.trim();
+    if (!handle) {
+      toast('Enter a handle or page name.', 'warn');
+      return;
+    }
+    rpc('/api/screen/socials', 'POST', { icon: $('scrSocialIcon').value, handle: handle }).then(function () {
+      $('scrSocialHandle').value = '';
+    }).catch(fail);
+  }
+
+  // --- Background & music ---
+  function syncScreenBackground(sc, p) {
+    var bg = sc.background || {};
+    setInp($('scrBgKind'), bg.kind || 'gradient');
+    setInp($('scrBgMedia'), bg.mediaId || '');
+    var ov = bg.overlay === undefined || bg.overlay === null ? 35 : Number(bg.overlay);
+    setInp($('scrBgOverlay'), String(ov));
+    setText($('scrBgOverlayVal'), ov + '%');
+    var rm = $('scrBgReduce');
+    if (rm && document.activeElement !== rm) rm.checked = !!bg.reduceMotion;
+    var mu = sc.music || {};
+    setInp($('scrMusicMedia'), mu.mediaId || '');
+    var vol = mu.volume === undefined || mu.volume === null ? 40 : Number(mu.volume);
+    setInp($('scrMusicVolume'), String(vol));
+    setText($('scrMusicVolumeVal'), vol + '%');
+    setInp($('scrMusicFadeIn'), String(mu.fadeInSec || 0));
+    setInp($('scrMusicFadeOut'), String(mu.fadeOutSec || 0));
+    var en = $('scrMusicEnabled');
+    if (en && document.activeElement !== en) en.checked = !!mu.enabled;
+    var lp = $('scrMusicLoop');
+    if (lp && document.activeElement !== lp) lp.checked = mu.loop !== false;
+  }
+
+  function uploadScreenMedia(kind, inputId, targetInputId, btn) {
+    var input = $(inputId);
+    var f = input.files && input.files[0];
+    if (!f) {
+      toast('Choose a file first.', 'warn');
+      return;
+    }
+    if (busy(btn)) return;
+    var fd = new FormData();
+    fd.append('file', f, f.name);
+    setBusy(btn, true);
+    api('POST', '/api/screen/media?kind=' + encodeURIComponent(kind), fd).then(function (res) {
+      var url = (res && res.url) || '';
+      if (url) setVal($(targetInputId), url);
+      input.value = '';
+      toast('Uploaded (' + Math.round((Number(res && res.bytes) || 0) / 1024) + ' KB)', 'ok');
+    }).catch(function (err) {
+      if (err && err.code === 'UNSUPPORTED_MEDIA') toast(err.message || 'Unsupported media type', 'warn');
+      else fail(err);
+    }).then(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function saveScreenBackground() {
+    var sc = (scrPayload && scrPayload.state) || {};
+    var bg = {
+      kind: $('scrBgKind').value, mediaId: $('scrBgMedia').value.trim(),
+      overlay: clampInt($('scrBgOverlay').value, 0, 100, 35), reduceMotion: !!$('scrBgReduce').checked
+    };
+    var body = { content: {} };
+    body.background = bg;
+    rpc('/api/screen/content', 'PUT', body).then(function () {
+      toast('Background saved', 'ok');
+    }).catch(fail).then(function () { void sc; });
+  }
+
+  function saveScreenMusic() {
+    var mu = {
+      enabled: !!$('scrMusicEnabled').checked, mediaId: $('scrMusicMedia').value.trim(),
+      volume: clampInt($('scrMusicVolume').value, 0, 100, 40), loop: !!$('scrMusicLoop').checked,
+      fadeInSec: clampInt($('scrMusicFadeIn').value, 0, 30, 0), fadeOutSec: clampInt($('scrMusicFadeOut').value, 0, 60, 0)
+    };
+    var body = { content: {} };
+    body.music = mu;
+    rpc('/api/screen/content', 'PUT', body).then(function () {
+      toast('Music settings saved', 'ok');
+    }).catch(fail);
+  }
+
+  function selectScreenTab(name) {
+    var tabs = [['Live', 'scrTabLive', 'scrPanelLive'], ['Content', 'scrTabContent', 'scrPanelContent'],
+      ['Schedule', 'scrTabSchedule', 'scrPanelSchedule'], ['Ticker', 'scrTabTicker', 'scrPanelTicker'],
+      ['Bg', 'scrTabBg', 'scrPanelBg']];
+    for (var i = 0; i < tabs.length; i++) {
+      var on = tabs[i][0] === name;
+      var tb = $(tabs[i][1]);
+      var pn = $(tabs[i][2]);
+      if (tb) tb.classList.toggle('active', on);
+      if (pn) pn.hidden = !on;
+    }
+    if (name === 'Content' && scrPayload) fillScreenContent($('scrContentMode').value || 'starting', scrPayload);
+  }
+
+  function wireSeventh() {
+    on('btnSaveLoading', 'click', function () { saveLoadingSettings(false); });
+    on('btnResetLoading', 'click', function () { saveLoadingSettings(true); });
+    on('btnReloadLoading', 'click', reloadLoadingPreview);
+    on('btnUploadRolePack', 'click', uploadRolePack);
+    on('btnReloadRoleIcons', 'click', loadRoleIcons);
+    on('heroCropUsage', 'change', onHeroCropUsageChange);
+    on('heroCropZoom', 'input', function () {
+      if (!heroCropDraft) return;
+      var z = clampInt($('heroCropZoom').value, 100, 250, 100) / 100;
+      heroCropDraft[heroCropUsage].zoom = z;
+      updateHeroPreview();
+    });
+    on('btnFaceFocus', 'click', faceFocus);
+    on('btnHeroCropReset', 'click', resetHeroCrop);
+    on('heroPreviewImg', 'load', updateHeroResizeInfo);
+    on('heroPreviewImg', 'pointerdown', startHeroCropDrag);
+    on('heroPreviewImg', 'pointermove', moveHeroCropDrag);
+    on('heroPreviewImg', 'pointerup', endHeroCropDrag);
+    on('heroPreviewImg', 'pointercancel', endHeroCropDrag);
+
+    on('scrTabLive', 'click', function () { selectScreenTab('Live'); });
+    on('scrTabContent', 'click', function () { selectScreenTab('Content'); });
+    on('scrTabSchedule', 'click', function () { selectScreenTab('Schedule'); });
+    on('scrTabTicker', 'click', function () { selectScreenTab('Ticker'); });
+    on('scrTabBg', 'click', function () { selectScreenTab('Bg'); });
+
+    var modeIds = ['scrModeStarting', 'scrModeBreak', 'scrModeNext', 'scrModeEnding'];
+    for (var i = 0; i < modeIds.length; i++) {
+      (function (id) {
+        on(id, 'click', function () {
+          var btn = $(id);
+          var m = btn.getAttribute('data-screen-mode');
+          rpc('/api/screen/mode', 'POST', { mode: m }).then(function () {
+            toast('Screen mode: ' + m, 'ok');
+          }).catch(fail);
+        });
+      })(modeIds[i]);
+    }
+    on('scrCdSetDuration', 'click', setScreenCountdownDuration);
+    on('scrCdSetTarget', 'click', setScreenCountdownTarget);
+    on('scrCdStart', 'click', function () { screenCountdownAction('start'); });
+    on('scrCdPause', 'click', function () { screenCountdownAction('pause'); });
+    on('scrCdResume', 'click', function () { screenCountdownAction('resume'); });
+    on('scrCdReset', 'click', function () { screenCountdownAction('reset'); });
+    on('scrCdSkip', 'click', function () { screenCountdownAction('skip'); });
+    on('scrAdd10', 'click', function () { screenAdd(10); });
+    on('scrAdd5', 'click', function () { screenAdd(5); });
+    on('scrAdd1', 'click', function () { screenAdd(1); });
+    on('scrAddMinus1', 'click', function () { screenAdd(-1); });
+    on('btnScrSavePreset', 'click', saveScreenPreset);
+    on('btnScrReloadPreview', 'click', function () {
+      var fr = $('scrPreview');
+      if (fr) fr.src = '/screen?t=' + Date.now();
+    });
+    on('scrContentMode', 'change', function () {
+      if (scrPayload) fillScreenContent($('scrContentMode').value, scrPayload);
+    });
+    on('btnSaveScrContent', 'click', saveScreenContent);
+    on('btnScrAddSchedule', 'click', addScreenSchedule);
+    on('btnScrImportCsv', 'click', function () { importScreenCsv(false); });
+    on('btnScrImportCsvReplace', 'click', function () { importScreenCsv(true); });
+    on('btnScrAddTicker', 'click', addScreenTicker);
+    on('scrTickerInput', 'keydown', function (ev) { if (ev.key === 'Enter') addScreenTicker(); });
+    on('btnScrAddSocial', 'click', addScreenSocial);
+    on('scrBgOverlay', 'input', function () { setText($('scrBgOverlayVal'), $('scrBgOverlay').value + '%'); });
+    on('scrMusicVolume', 'input', function () { setText($('scrMusicVolumeVal'), $('scrMusicVolume').value + '%'); });
+    on('btnScrUploadBg', 'click', function () { uploadScreenMedia('bg', 'scrBgFile', 'scrBgMedia', $('btnScrUploadBg')); });
+    on('btnSaveScrBg', 'click', saveScreenBackground);
+    on('btnScrUploadMusic', 'click', function () { uploadScreenMedia('music', 'scrMusicFile', 'scrMusicMedia', $('btnScrUploadMusic')); });
+    on('btnSaveScrMusic', 'click', saveScreenMusic);
+  }
+
+  function loadScreenAdmin() {
+    api('GET', '/api/screen').then(function (p) {
+      applyScreenPayload(p);
+    }).catch(function () { /* ignore */ });
+    loadRoleIcons();
+  }
+
+
   // ---------------------------------------------------------------------
   // Boot
   // ---------------------------------------------------------------------
@@ -6329,6 +7305,7 @@ function openSyncModal() {
     });
     store.on('toast', onServerToast);
     store.on('connection', onConnection);
+    store.on('screen', function (p) { applyScreenPayload(p); });
     store.on('heroesAvailable', function () {
       refreshHeroesBadge();
       if (!$('syncModal').hidden && syncState.diff && store.heroBadge && store.heroBadge().diff) {
@@ -6340,6 +7317,7 @@ function openSyncModal() {
     renderDisplayUrls();
     refreshButtons();
     loadFrameEditor();
+    loadScreenAdmin();
     // Web fonts can land after the first paint and change every text width;
     // re-render once they are ready so labels and tiles are never laid out
     // against a fallback font.

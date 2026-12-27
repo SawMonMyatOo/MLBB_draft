@@ -428,21 +428,23 @@ func Apply(diff Diff, heroes []draft.Hero, opts ImportOptions) ([]draft.Hero, Ap
 		if h.Avatar == "" && h.Portrait != "" {
 			h.Avatar = h.Portrait
 		}
-		if h.Portrait == "" && h.Avatar != "" {
-			h.Portrait = h.Avatar
-		}
-		h.Img = h.Avatar
-		if h.PortraitKind == "" {
-			if h.Portrait != "" {
-				h.PortraitKind = draft.PortraitKindArt
-				h.PortraitMissing = false
-			} else if h.Avatar != "" {
-				h.PortraitKind = draft.PortraitKindIconFallback
+		// A missing canonical portrait is never faked from the avatar: the
+		// hero stays icon-only (overlays fall back to the avatar themselves)
+		// until a real portrait exists or is fetched.
+		if h.Portrait == "" {
+			if h.Avatar != "" {
+				if h.PortraitKind == "" || h.PortraitKind == draft.PortraitKindArt {
+					h.PortraitKind = draft.PortraitKindIconFallback
+				}
 				h.PortraitMissing = true
 			}
-		} else if h.Portrait != "" && h.PortraitKind == draft.PortraitKindArt {
+		} else if h.PortraitKind == "" || h.PortraitKind == draft.PortraitKindIconFallback {
+			h.PortraitKind = draft.PortraitKindArt
+			h.PortraitMissing = false
+		} else if h.PortraitKind == draft.PortraitKindArt {
 			h.PortraitMissing = false
 		}
+		h.Img = h.Avatar
 		if changed {
 			if isNew {
 				res.Added++

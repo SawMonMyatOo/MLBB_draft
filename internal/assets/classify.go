@@ -53,8 +53,11 @@ func ClassifyDecoded(img image.Image) string {
 		}
 		return ClassSquareIcon
 	}
-	// Portrait art: short side >= 400 px, or non-square with long side >= 600.
-	if short >= 400 || (!nearSquare && long >= 600) {
+	// Portrait art: short side >= 400 px, non-square with long side >= 600,
+	// or a tall portrait canvas of at least 200×320 such as the Fandom wiki's
+	// canonical 240×390 HeroNNN-portrait.png files.
+	tallPortrait := h > w && short >= 200 && long >= 320 && float64(long)/float64(short) >= 1.2
+	if short >= 400 || (!nearSquare && long >= 600) || tallPortrait {
 		return ClassPortraitArt
 	}
 	if nearSquare {

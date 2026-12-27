@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,31 +169,92 @@ func originalExt(b []byte) string {
 // Hotlinking is never used at runtime.
 func (s *Store) ImportURL(ctx context.Context, rawURL string, kind Kind) (string, error) {
 	rawURL = normalizeURL(rawURL)
+	body, err := s.DownloadImage(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	return s.SaveBytes(body, kind)
+}
+
+// IsFandomMediaURL reports whether rawURL points at Fandom's image CDN.
+// Fandom images live on static.wikia.nocookie.net, which fronts its files
+// with a Cloudflare challenge in some networks; those requests can only come
+// from the MLBB Fandom wiki but may need the image-proxy transport below.
+func IsFandomMediaURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "static.wikia.nocookie.net" || h == "images.wikia.nocookie.net"
+}
+
+// FandomProxyURL wraps a Fandom image URL in wsrv.nl, a stateless image
+// proxy that fetches the exact Fandom file server-side and returns it.
+func FandomProxyURL(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	origin := strings.TrimPrefix(u.String(), u.Scheme+"://")
+	return "https://images.weserv.nl/?url=" + url.QueryEscape(origin) + "&output=png"
+}
+
+// DownloadImage fetches an image body through the hygiene client. For Fandom
+// CDN URLs a direct request that fails or returns a non-image (for example a
+// Cloudflare challenge page) is retried through the Fandom-transparent image
+// proxy so the canonical wiki portrait can still be stored locally.
+func (s *Store) DownloadImage(ctx context.Context, rawURL string) ([]byte, error) {
 	client := s.net
 	if client == nil {
 		client = netfetch.Shared()
 	}
-	// Never accept more than the documented 10 MB source cap, and honour a
-	// smaller configured limit.
 	maxByte := int64(10 << 20)
 	if s.maxBytes > 0 && s.maxBytes < maxByte {
 		maxByte = s.maxBytes
 	}
-	resp, err := client.Do(ctx, netfetch.Request{
-		Method:  http.MethodGet,
-		URL:     rawURL,
-		MaxByte: maxByte,
-		// AllowPlainHTTP is only set by the legacy importer in tests (its
-		// sources are approved filenames); production stays HTTPS-only.
-		AllowPlainHTTP: s.allowPlainHTTP,
-	})
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrFetch, err)
+	return DownloadImageWithClient(ctx, client, rawURL, maxByte, s.allowPlainHTTP)
+}
+
+// DownloadImageWithClient is the transport behind DownloadImage; importer and
+// sync use it with their own netfetch client.
+func DownloadImageWithClient(ctx context.Context, client *netfetch.Client, rawURL string, maxBytes int64, allowPlainHTTP bool) ([]byte, error) {
+	rawURL = normalizeURL(rawURL)
+	if client == nil {
+		client = netfetch.Shared()
 	}
-	if !strings.HasPrefix(resp.ContentType, "image/") {
-		return "", fmt.Errorf("%w: %s is not an image (%s)", ErrFetch, rawURL, resp.ContentType)
+	if maxBytes <= 0 || maxBytes > 10<<20 {
+		maxBytes = 10 << 20
 	}
-	return s.SaveBytes(resp.Body, kind)
+	try := func(target string) ([]byte, error) {
+		resp, err := client.Do(ctx, netfetch.Request{
+			Method:  http.MethodGet,
+			URL:     target,
+			MaxByte: maxBytes,
+			// AllowPlainHTTP is only set by the legacy importer in tests (its
+			// sources are approved filenames); production stays HTTPS-only.
+			AllowPlainHTTP: allowPlainHTTP,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(resp.ContentType, "image/") {
+			return nil, fmt.Errorf("%s is not an image (%s)", target, resp.ContentType)
+		}
+		return resp.Body, nil
+	}
+	body, err := try(rawURL)
+	if err == nil {
+		return body, nil
+	}
+	if IsFandomMediaURL(rawURL) {
+		if proxy := FandomProxyURL(rawURL); proxy != "" {
+			if proxied, perr := try(proxy); perr == nil {
+				return proxied, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("%w: %v", ErrFetch, err)
 }
 
 // normalizeURL turns protocol-relative references (//host/path) into https.

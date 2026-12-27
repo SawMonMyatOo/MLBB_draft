@@ -17,24 +17,27 @@ import (
 // image references exposed as loadable paths ("/seed/heroes/1.jpg") so the
 // overlays and the admin never need to know the bundled seed layout.
 type heroWire struct {
-	ID              int            `json:"id"`
-	LegacyID        string         `json:"legacyId,omitempty"`
-	Name            string         `json:"name"`
-	Role            string         `json:"role"`
-	Role2           string         `json:"role2,omitempty"`
-	Lanes           []string       `json:"lanes,omitempty"`
-	Tier            string         `json:"tier"`
-	Avatar          string         `json:"avatar,omitempty"`
-	Portrait        string         `json:"portrait,omitempty"`
-	PortraitKind    string         `json:"portraitKind,omitempty"`
-	PortraitMissing bool           `json:"portraitMissing,omitempty"`
-	Img             string         `json:"img"`
-	CropX           float64        `json:"cropX"`
-	CropY           float64        `json:"cropY"`
-	Info            map[string]any `json:"info,omitempty"`
-	Edited          []string       `json:"edited,omitempty"`
-	NeedsTier       bool           `json:"needsTier,omitempty"`
-	RemoteID        string         `json:"remoteId,omitempty"`
+	ID                 int                   `json:"id"`
+	LegacyID           string                `json:"legacyId,omitempty"`
+	Name               string                `json:"name"`
+	Role               string                `json:"role"`
+	Role2              string                `json:"role2,omitempty"`
+	Lanes              []string              `json:"lanes,omitempty"`
+	Tier               string                `json:"tier"`
+	Avatar             string                `json:"avatar,omitempty"`
+	Portrait           string                `json:"portrait,omitempty"`
+	PortraitKind       string                `json:"portraitKind,omitempty"`
+	PortraitMissing    bool                  `json:"portraitMissing,omitempty"`
+	PortraitResolution *draft.ImageSize      `json:"portraitResolution,omitempty"`
+	LowRes             bool                  `json:"lowRes,omitempty"`
+	Img                string                `json:"img"`
+	CropX              float64               `json:"cropX"`
+	CropY              float64               `json:"cropY"`
+	Crops              map[string]draft.Crop `json:"crops,omitempty"`
+	Info               map[string]any        `json:"info,omitempty"`
+	Edited             []string              `json:"edited,omitempty"`
+	NeedsTier          bool                  `json:"needsTier,omitempty"`
+	RemoteID           string                `json:"remoteId,omitempty"`
 }
 
 func toHeroWire(h draft.Hero) heroWire {
@@ -43,7 +46,8 @@ func toHeroWire(h draft.Hero) heroWire {
 		Lanes: h.Lanes, Tier: h.Tier,
 		Avatar: draft.ImageURL(h.Avatar), Portrait: draft.ImageURL(h.Portrait), Img: draft.ImageURL(h.Img),
 		PortraitKind: h.PortraitKind, PortraitMissing: h.PortraitMissing,
-		CropX: h.CropX, CropY: h.CropY, Info: h.Info, Edited: h.Edited, NeedsTier: h.NeedsTier, RemoteID: h.RemoteID,
+		PortraitResolution: h.PortraitResolution, LowRes: h.LowRes,
+		CropX: h.CropX, CropY: h.CropY, Crops: h.Crops, Info: h.Info, Edited: h.Edited, NeedsTier: h.NeedsTier, RemoteID: h.RemoteID,
 	}
 }
 

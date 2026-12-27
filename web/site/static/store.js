@@ -30,11 +30,10 @@ var n = Number(value);
 if (!isFinite(n)) return lo;
 return Math.max(lo, Math.min(hi, n));
 }
-function cropPosition(hero) {
-var x = hero && typeof hero.cropX === 'number' && isFinite(hero.cropX) ? hero.cropX : 50;
-var y = hero && typeof hero.cropY === 'number' && isFinite(hero.cropY) ? hero.cropY : 50;
-return clampNum(x, 0, 100) + '% ' + clampNum(y, 0, 100) + '%';
-}
+function cropFor(hero,usage){var c=hero&&hero.crops&&usage?hero.crops[usage]:null;if(c&&typeof c==='object'){var z=Number(c.zoom);return{x:clampNum(c.x,0,100),y:clampNum(c.y,0,100),zoom:isFinite(z)&&z>=1?Math.min(z,8):1};}return{x:clampNum(hero&&typeof hero.cropX==='number'&&isFinite(hero.cropX)?hero.cropX:50,0,100),y:clampNum(hero&&typeof hero.cropY==='number'&&isFinite(hero.cropY)?hero.cropY:50,0,100),zoom:1};}
+function cropPosition(hero,usage){var c=cropFor(hero,usage);return c.x+'% '+c.y+'%';}
+function portraitHash(hero){var m=/^\/assets\/[0-9a-f]{2}\/([0-9a-f]{64})\.[a-z0-9]+(?:[?#].*)?$/i.exec(hero&&hero.portrait?String(hero.portrait):'');return m?m[1].toLowerCase():'';}
+function renditionUrl(hero,usage){var h=portraitHash(hero);if(!h||!usage)return'';var c=cropFor(hero,usage);return'/r/'+h+'/'+usage+'.webp?v='+Math.round(c.x)+'-'+Math.round(c.y)+'-'+Math.round(c.zoom*100);}
 function clockText(ms) {
 var secs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
 return secs < 10 ? '0' + secs : String(secs);
@@ -59,7 +58,7 @@ function isSafeUrl(raw) {
 if (typeof raw !== 'string') return false;
 var u = raw.trim();
 if (!u) return false;
-if (/^\/(assets|static|seed)\//.test(u)) return true;
+if (/^\/(assets|static|seed|screen-media|media)\//.test(u)) return true;
 if (/^https?:\/\//i.test(u)) return true;
 if (/^data:image\/(png|jpe?g|webp|gif);/i.test(u)) return true;
 return false;
@@ -277,6 +276,12 @@ var payload = parseJSON(ev.data);
 if (!payload || typeof payload !== 'object') return;
 self.frameHeads = payload;
 self._emit('frame-heads', payload);
+});
+listen('screen', function (ev) {
+var payload = parseJSON(ev.data);
+if (!payload || !payload.state) return;
+self.screenPayload = payload;
+self._emit('screen', payload);
 });
 };
 Store.prototype._applyState = function (st) {
@@ -593,6 +598,9 @@ global.DraftKit = {
 Store: Store,
 Audio: Audio,
 cropPosition: cropPosition,
+cropFor: cropFor,
+portraitHash: portraitHash,
+renditionUrl: renditionUrl,
 clockText: clockText,
 isSafeUrl: isSafeUrl,
 expandTurns: expandTurns

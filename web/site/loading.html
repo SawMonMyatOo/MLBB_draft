@@ -417,10 +417,55 @@
       }
     }
 
-    /* Hero splash fills the card and fades out behind the player portrait. */
+    /* ================= Seventh follow-up: sharp, configurable layouts =================
+       Layout variables are set on #stage by applyLayout() from the
+       loadingLayout / loadingFit / loadingPlayer / loadingGap / loadingMargin /
+       loadingHeroZone / loadingNameSize settings. Hero art is drawn at native
+       clarity (no filters, no upscaling); the server supplies per-usage
+       renditions via /r/<hash>/loading.webp. */
+    #stage {
+      --card-w: 172px;
+      --card-h: 745px;
+      --hero-h: 470px;
+      --card-gap: 8px;
+      --group-gap: 40px;
+      --side-margin: 48px;
+      --photo-h: 200px;
+      --plate-size: 58px;
+    }
+
+    .load-main {
+      height: 828px;
+      padding: 0 var(--side-margin, 48px);
+      gap: var(--group-gap, 40px);
+      align-items: flex-start;
+      justify-content: center;
+    }
+
+    .cards {
+      gap: var(--card-gap, 8px);
+      height: var(--card-h, 745px);
+    }
+
+    .card {
+      width: var(--card-w, 172px);
+      height: 100%;
+    }
+
+    /* ---- Hero zone ---- */
     .hero-layer {
       position: absolute;
-      inset: 0;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: var(--hero-h, 470px);
+      overflow: hidden;
+      z-index: 1;
+      background: linear-gradient(180deg, rgba(20, 40, 70, .55), rgba(10, 18, 32, .9));
+    }
+
+    .cards.red .hero-layer {
+      background: linear-gradient(180deg, rgba(64, 20, 20, .55), rgba(32, 10, 10, .9));
     }
 
     .hero-img {
@@ -429,38 +474,227 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: 50% 50%;
       display: block;
-      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
-      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
+      image-rendering: auto;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
+    .hero-img.fit-contain {
+      object-fit: contain;
+      object-position: top center;
+    }
+
+    .rounded {
+      background: transparent;
     }
 
     .hero-shade {
       position: absolute;
       inset: 0;
-      background:
-        linear-gradient(to bottom, rgba(0, 0, 0, .42) 0%, transparent 24%, transparent 45%, rgba(0, 0, 0, .55) 100%),
-        linear-gradient(to top, rgba(0, 0, 0, .5) 0%, transparent 55%);
+      background: linear-gradient(to bottom, rgba(0, 0, 0, .46) 0%, transparent 20%, transparent 74%, rgba(0, 0, 0, .32) 100%);
       pointer-events: none;
     }
 
     .hero-empty {
       position: absolute;
       inset: 0;
+      padding-bottom: 0;
+    }
+
+    .card.loading-art .hero-layer,
+    .card.loading-art .player-layer {
+      opacity: 0;
+    }
+
+    .hero-layer,
+    .player-layer {
+      transition: opacity .22s ease;
+    }
+
+    /* ---- Player plate: bottom ~37% of the card ---- */
+    .player-layer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: var(--hero-h, 470px);
+      bottom: 0;
+      z-index: 2;
       display: flex;
       flex-direction: column;
       align-items: center;
+      justify-content: flex-end;
+      padding: 0 8px 12px;
+      overflow: visible;
+      background: linear-gradient(180deg, rgba(9, 19, 36, .94) 0%, rgba(8, 16, 30, .98) 45%, rgba(5, 10, 20, 1) 100%);
+      border-top: 2px solid rgba(90, 171, 255, .5);
+    }
+
+    .cards.red .player-layer {
+      background: linear-gradient(180deg, rgba(36, 10, 10, .94) 0%, rgba(30, 8, 8, .98) 45%, rgba(18, 5, 5, 1) 100%);
+      border-top: 2px solid rgba(255, 90, 90, .5);
+    }
+
+    .player-photo,
+    .player-photo-empty {
+      flex: 0 0 auto;
+      width: 100%;
+      height: var(--photo-h, 200px);
+      display: block;
+      margin-bottom: 4px;
+      image-rendering: auto;
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 12%, rgba(0, 0, 0, 1) 100%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 12%, rgba(0, 0, 0, 1) 100%);
+    }
+
+    .player-photo {
+      object-fit: cover;
+      object-position: center top;
+    }
+
+    .player-photo-empty {
+      align-items: flex-end;
       justify-content: center;
-      gap: 6px;
-      padding-bottom: 190px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .01));
+      padding-bottom: 6px;
     }
 
-    .cards.blue .hero-empty {
-      background: linear-gradient(180deg, rgba(90, 171, 255, .08), rgba(10, 18, 32, .25));
+    .player-photo-empty.player-photo-hidden {
+      display: none;
     }
 
-    .cards.red .hero-empty {
-      background: linear-gradient(180deg, rgba(255, 90, 90, .08), rgba(32, 10, 10, .25));
+    .player-photo-empty .player-initials {
+      width: 84px;
+      height: 84px;
+      font-size: 28px;
+    }
+
+    .card-hero-name {
+      display: none;
+    }
+
+    .player-name {
+      font-size: var(--fs-player, 30px);
+      line-height: 1.25;
+      flex: 0 0 auto;
+      margin: 0;
+    }
+
+    .player-role {
+      display: none;
+    }
+
+    /* ---- Lane / role icon plate: dark disc, team-coloured ring, icon >= 44px ---- */
+    .role-plate {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      max-width: 100%;
+      flex: 0 0 auto;
+    }
+
+    .role-icon-wrap {
+      width: var(--plate-size, 58px);
+      height: var(--plate-size, 58px);
+      flex: 0 0 var(--plate-size, 58px);
+      border-radius: 50%;
+      background: #070C16;
+      border: 2px solid var(--blue);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, .55), inset 0 0 0 2px rgba(0, 0, 0, .45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .cards.red .role-icon-wrap {
+      border-color: var(--red);
+    }
+
+    .role-icon {
+      width: 44px;
+      height: 44px;
+      object-fit: contain;
+      display: block;
+      image-rendering: auto;
+    }
+
+    .role-label {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, .82);
+      white-space: nowrap;
+    }
+
+    .role-pill {
+      max-width: 100%;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .08);
+      border: 1px solid rgba(255, 255, 255, .22);
+      color: rgba(255, 255, 255, .9);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ---- Overlay preset: the original look, sharp ---- */
+    .stage[data-layout="overlay"] .hero-layer {
+      height: 100%;
+    }
+
+    .stage[data-layout="overlay"] .hero-img {
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 84%);
+    }
+
+    .stage[data-layout="overlay"] .hero-img.fit-contain {
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
+    .stage[data-layout="overlay"] .player-layer {
+      top: 0;
+      border-top: 0;
+      background: linear-gradient(to top, rgba(9, 20, 38, .98) 0%, rgba(9, 20, 38, .72) 44%, rgba(9, 20, 38, 0) 100%);
+    }
+
+    .stage[data-layout="overlay"] .cards.red .player-layer {
+      background: linear-gradient(to top, rgba(38, 9, 9, .98) 0%, rgba(38, 9, 9, .72) 44%, rgba(38, 9, 9, 0) 100%);
+    }
+
+    .stage[data-layout="overlay"] .player-photo,
+    .stage[data-layout="overlay"] .player-photo-empty {
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
+    }
+
+    .stage[data-layout="overlay"] .card-hero-name {
+      display: block;
+    }
+
+    .stage.player-off .player-photo,
+    .stage.player-off .player-photo-empty {
+      display: none;
+    }
+
+    .stage.player-below .player-photo,
+    .stage.player-below .player-photo-empty {
+      height: var(--photo-h, 110px);
+      margin-top: 0;
+    }
+
+    /* Fit option on the stage mirrors the class on the image. */
+    .stage.fit-contain .hero-img {
+      object-fit: contain;
+      object-position: top center;
     }
 
     .slot-num {
@@ -529,113 +763,26 @@
       color: var(--gold-light);
     }
 
-    /* Player portrait + name sit over the bottom of the hero splash. */
-    .player-layer {
+    .hero-tag {
       position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 62%;
-      z-index: 2;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-end;
-      padding: 0 8px 16px;
-    }
-
-    .cards.blue .player-layer {
-      background: linear-gradient(to top, rgba(9, 20, 38, .98) 0%, rgba(9, 20, 38, .72) 44%, rgba(9, 20, 38, 0) 100%);
-    }
-
-    .cards.red .player-layer {
-      background: linear-gradient(to top, rgba(38, 9, 9, .98) 0%, rgba(38, 9, 9, .72) 44%, rgba(38, 9, 9, 0) 100%);
-    }
-
-    .player-photo {
-      width: 100%;
-      height: 306px;
-      object-fit: cover;
-      object-position: center 12%;
-      display: block;
-      margin-bottom: 6px;
-      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
-      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 1) 16%, rgba(0, 0, 0, 1) 82%, rgba(0, 0, 0, 0) 100%);
-    }
-
-    .player-photo-empty {
-      width: 100%;
-      height: 306px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 6px;
-    }
-
-    .player-initials {
-      width: 104px;
-      height: 104px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: rgba(255, 255, 255, .055);
-      border: 1px solid rgba(255, 255, 255, .12);
-      font-size: 32px;
-      font-weight: 700;
-      letter-spacing: .04em;
-      color: rgba(255, 255, 255, .38);
-    }
-
-    .card-hero-name {
-      width: 100%;
-      text-align: center;
-      margin-bottom: 2px;
-      font-size: var(--fs-hero);
-      font-weight: 600;
-      letter-spacing: .06em;
-      text-transform: uppercase;
-      color: var(--gold-light);
-      line-height: 1.15;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
-    }
-
-    .player-name {
-      width: 100%;
-      text-align: center;
-      font-size: var(--fs-player);
-      font-weight: 700;
-      letter-spacing: .03em;
-      text-transform: uppercase;
-      color: var(--text);
-      line-height: 1.15;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, .85);
-    }
-
-    .player-role {
-      margin-top: 4px;
+      top: 12px;
+      left: 10px;
+      right: 76px;
+      z-index: 3;
       font-size: 14px;
       font-weight: 700;
-      letter-spacing: .14em;
+      letter-spacing: .06em;
       text-transform: uppercase;
-      color: rgba(255, 255, 255, .5);
+      color: rgba(255, 255, 255, .92);
+      background: rgba(0, 0, 0, .5);
+      padding: 4px 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: calc(100% - 86px);
     }
 
-    .cards.blue .player-role {
-      color: rgba(90, 171, 255, .72);
-    }
-
-    .cards.red .player-role {
-      color: rgba(255, 90, 90, .72);
-    }
-
-    /* ---------- Footer ---------- */
   </style>
 </head>
 
@@ -721,13 +868,76 @@ if (cls) n.className = cls;
 if (text !== undefined && text !== null) n.textContent = String(text);
 return n;
 }
-function heroImg(hero) {
+/* ---- Layout presets ---- */
+function layoutConfig(settings) {
+var layout = settings.loadingLayout || 'split';
+if (layout !== 'overlay' && layout !== 'tall') layout = 'split';
+var base = layout === 'overlay'
+? { cardW: 176, cardH: 812, heroPct: 100, gap: 8, groupGap: 20, margin: 12, nameSize: 30, photoH: 306, fit: 'cover', plate: 58 }
+: layout === 'tall'
+? { cardW: 172, cardH: 745, heroPct: 78, gap: 8, groupGap: 40, margin: 48, nameSize: 26, photoH: 128, fit: 'cover', plate: 48 }
+: { cardW: 172, cardH: 745, heroPct: 63, gap: 8, groupGap: 40, margin: 48, nameSize: 30, photoH: 200, fit: 'cover', plate: 58 };
+if (settings.loadingGap > 0) base.gap = settings.loadingGap;
+if (settings.loadingMargin > 0) base.margin = settings.loadingMargin;
+if (settings.loadingNameSize >= 16) base.nameSize = settings.loadingNameSize;
+if (settings.loadingHeroZone > 0) base.heroPct = Math.max(30, Math.min(92, settings.loadingHeroZone));
+if (settings.loadingFit === 'contain-top' || settings.loadingFit === 'cover') base.fit = settings.loadingFit;
+var player = settings.loadingPlayer || 'overlay';
+if (player !== 'overlay' && player !== 'below' && player !== 'off') player = 'overlay';
+base.player = player;
+base.layout = layout;
+var heroH = Math.round(base.cardH * base.heroPct / 100);
+if (layout !== 'overlay') {
+if (player === 'below') {
+var plateH = base.cardH - heroH;
+base.photoH = Math.max(90, Math.min(base.photoH, plateH - 118));
+} else if (player === 'off') {
+base.photoH = 0;
+}
+}
+base.heroH = heroH;
+return base;
+}
+function applyLayout(settings) {
+var cfg = layoutConfig(settings || {});
+stage.setAttribute('data-layout', cfg.layout);
+stage.classList.toggle('player-off', cfg.player === 'off');
+stage.classList.toggle('player-below', cfg.player === 'below');
+stage.classList.toggle('fit-contain', cfg.fit === 'contain-top');
+stage.style.setProperty('--card-w', cfg.cardW + 'px');
+stage.style.setProperty('--card-h', cfg.cardH + 'px');
+stage.style.setProperty('--hero-h', cfg.heroH + 'px');
+stage.style.setProperty('--card-gap', cfg.gap + 'px');
+stage.style.setProperty('--group-gap', cfg.groupGap + 'px');
+stage.style.setProperty('--side-margin', cfg.margin + 'px');
+stage.style.setProperty('--fs-player', cfg.nameSize + 'px');
+stage.style.setProperty('--photo-h', cfg.photoH + 'px');
+stage.style.setProperty('--plate-size', cfg.plate + 'px');
+return cfg;
+}
+function heroImg(hero, settings) {
 var img = el('img', 'hero-img');
 img.alt = hero && hero.name ? hero.name : '';
 img.decoding = 'async';
-img.style.objectPosition = DraftKit.cropPosition(hero);
-img.addEventListener('error', function () { img.style.display = 'none'; });
+img.loading = 'eager';
+img.style.imageRendering = 'auto';
+var fit = (settings && settings.loadingFit) || 'cover';
+if (fit === 'contain-top') img.classList.add('fit-contain');
+/* Stored portraits are served as a per-usage rendition cropped to the loading
+   card's real aspect ratio (never upscaled); seed/legacy art falls back to
+   the portrait with a CSS crop focus. */
+var rendition = DraftKit.renditionUrl ? DraftKit.renditionUrl(hero, 'loading') : '';
+img.src = rendition || store.heroPortrait(hero);
+if (!rendition) img.style.objectPosition = DraftKit.cropPosition(hero, 'loading');
+img.addEventListener('error', function () {
+if (rendition && !img._fallback) {
+img._fallback = true;
 img.src = store.heroPortrait(hero);
+img.style.objectPosition = DraftKit.cropPosition(hero, 'loading');
+} else {
+img.style.display = 'none';
+}
+});
 return img;
 }
 function initials(name) {
@@ -767,12 +977,6 @@ for (var i = 0; i < seq.length; i++) {
 var s = seq[i] || {};
 if (s.side === side && s.action === 'pick') n += Math.max(1, Number(s.count) || 1);
 }
-return n;
-}
-function totalSteps(st) {
-var seq = (st && st.sequence) || [];
-var n = 0;
-for (var i = 0; i < seq.length; i++) n += Math.max(1, Number(seq[i] && seq[i].count) || 1);
 return n;
 }
 function findLock(list, slotNum) {
@@ -827,6 +1031,55 @@ els.tourMatch.textContent = parts.length ? parts.join(' · ') : 'LIVE DRAFT';
 fitText(els.tourName, 12);
 fitText(els.tourMatch, 11);
 }
+/* Role / lane icons: resolved URLs from GET /api/role-icons (uploaded >
+   imported > bundled fallback). Refreshed when the setting changes. */
+var roleIconMap = {};
+var roleIconStamp = null;
+function laneIconFor(role) {
+if (!role) return '';
+var key = String(role).trim().toLowerCase();
+if (roleIconMap[key]) return DraftKit.isSafeUrl(roleIconMap[key]) ? roleIconMap[key] : '';
+return '';
+}
+function loadRoleIcons(cb) {
+fetch('/api/role-icons', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+if (!d || !d.roles) return;
+var next = {};
+for (var i = 0; i < d.roles.length; i++) {
+var r = d.roles[i];
+if (r && r.key && r.url) {
+next[String(r.key).toLowerCase()] = r.url;
+if (r.slug) next[String(r.slug).toLowerCase()] = r.url;
+}
+}
+roleIconMap = next;
+if (cb) cb();
+}).catch(function () { /* keep the last known icons */ });
+}
+function buildRolePlate(player, settings) {
+var role = player && player.role ? String(player.role).trim() : '';
+if (!role) return null;
+var showLabel = settings.loadingRoleLabel === true;
+var iconURL = laneIconFor(role);
+var plate = el('div', 'role-plate');
+if (iconURL) {
+var wrap = el('div', 'role-icon-wrap');
+var img = el('img', 'role-icon');
+img.alt = role;
+img.decoding = 'async';
+img.addEventListener('error', function () {
+img.style.display = 'none';
+});
+img.src = iconURL;
+wrap.appendChild(img);
+plate.appendChild(wrap);
+if (showLabel) plate.appendChild(el('span', 'role-label', role));
+} else {
+/* Custom role without a built-in icon: neutral pill with the role text. */
+plate.appendChild(el('span', 'role-pill', role));
+}
+return plate;
+}
 var firstRender = true;
 var slotValues = {}; // key -> 'h<id>' | 'skip' | ''
 var cardSignatures = {};
@@ -837,6 +1090,7 @@ if (slot.skipped) return 'skip';
 return '';
 }
 function buildCard(side, slotNum, slot, player, settings, fresh) {
+var cfg = layoutConfig(settings);
 var card = el('div', 'card');
 if (fresh) card.classList.add('reveal');
 var hero = store.heroForSlot(slot);
@@ -844,9 +1098,11 @@ var skipped = !!(slot && slot.skipped);
 var showNames = settings.showPlayerNames !== false;
 var playerName = player ? (player.name || ('PLAYER ' + (slot.playerIndex + 1))) : '';
 var heroLayer = el('div', 'hero-layer');
+var heroImgEl = null;
 if (hero) {
 if (DraftKit.isSafeUrl(store.heroPortrait(hero))) {
-heroLayer.appendChild(heroImg(hero));
+heroImgEl = heroImg(hero, settings);
+heroLayer.appendChild(heroImgEl);
 } else {
 var emptyHero = el('div', 'hero-empty');
 emptyHero.appendChild(el('div', 'slot-num', slotNum));
@@ -882,22 +1138,24 @@ heroLayer.appendChild(badge);
 }
 card.appendChild(heroLayer);
 var layer = el('div', 'player-layer');
-if (player && DraftKit.isSafeUrl(player.img)) {
-var pimg = el('img', 'player-photo');
-pimg.alt = playerName;
-pimg.decoding = 'async';
-pimg.addEventListener('error', function () {
-pimg.style.display = 'none';
-var ph = pimg.nextSibling;
-if (ph) ph.hidden = false;
+var playerImgEl = null;
+if (player && DraftKit.isSafeUrl(player.img) && cfg.player !== 'off') {
+playerImgEl = el('img', 'player-photo');
+playerImgEl.alt = playerName;
+playerImgEl.decoding = 'async';
+playerImgEl.loading = 'eager';
+playerImgEl.style.imageRendering = 'auto';
+playerImgEl.addEventListener('error', function () {
+playerImgEl.style.display = 'none';
+var ph = playerImgEl.nextSibling;
+if (ph && ph.classList) ph.classList.remove('player-photo-hidden');
 });
-pimg.src = player.img;
-layer.appendChild(pimg);
-var hiddenPh = el('div', 'player-photo-empty');
-hiddenPh.hidden = true;
+playerImgEl.src = player.img;
+layer.appendChild(playerImgEl);
+var hiddenPh = el('div', 'player-photo-empty player-photo-hidden');
 hiddenPh.appendChild(el('div', 'player-initials', initials(player.name)));
 layer.appendChild(hiddenPh);
-} else {
+} else if (cfg.player !== 'off') {
 var ph = el('div', 'player-photo-empty');
 ph.appendChild(el('div', 'player-initials', initials(player ? player.name : '')));
 layer.appendChild(ph);
@@ -905,9 +1163,26 @@ layer.appendChild(ph);
 if (hero) layer.appendChild(el('div', 'card-hero-name', hero.name || 'HERO'));
 if (showNames && player) {
 layer.appendChild(el('div', 'player-name', playerName));
-if (player.role) layer.appendChild(el('div', 'player-role', player.role));
+var plate = buildRolePlate(player, settings);
+if (plate) layer.appendChild(plate);
 }
 card.appendChild(layer);
+/* Decode the art before the reveal animation so a half-decoded image never
+   flashes (the fallback timer keeps a broken image from hiding the card). */
+var pending = [];
+if (heroImgEl && heroImgEl.decode) pending.push(heroImgEl.decode().catch(function () { }));
+if (playerImgEl && playerImgEl.decode) pending.push(playerImgEl.decode().catch(function () { }));
+if (pending.length) {
+card.classList.add('loading-art');
+var done = false;
+var reveal = function () {
+if (done) return;
+done = true;
+card.classList.remove('loading-art');
+};
+Promise.all(pending).then(reveal, reveal);
+window.setTimeout(reveal, 1200);
+}
 return card;
 }
 function renderCards(side, st) {
@@ -917,6 +1192,7 @@ var players = team.players || [];
 var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
 var settings = st.settings || {};
 var showNames = settings.showPlayerNames !== false;
+var cfg = layoutConfig(settings);
 var count = sidePickCount(st, side);
 for (var i = 0; i < count; i++) {
 var slotNum = i + 1;
@@ -932,21 +1208,23 @@ var val = slotValue(slot);
 var prev = slotValues[key] || '';
 var fresh = !firstRender && !!val && val !== prev;
 slotValues[key] = val;
+var crop = hero && DraftKit.cropFor ? DraftKit.cropFor(hero, 'loading') : null;
+var roleIcon = player && player.role ? laneIconFor(player.role) : '';
 var sig = [
-hero ? [hero.id, hero.name, hero.portrait || '', hero.avatar || '', hero.img, hero.cropX, hero.cropY, hero.role, hero.role2 || ''].join(',') : '',
+hero ? [hero.id, hero.name, hero.portrait || '', hero.avatar || '', hero.img, crop ? [crop.x, crop.y, crop.zoom].join('/') : '', hero.role, hero.role2 || ''].join(',') : '',
 skipped ? 'skip' : '',
 showNames ? 'n1' : 'n0',
-player ? [player.name || '', player.img || '', player.role || ''].join(',') : '',
+player ? [player.name || '', player.img || '', player.role || '', roleIcon].join(',') : '',
 spellId,
-spell ? (spell.img || spell.name || '') : ''
+spell ? (spell.img || spell.name || '') : '',
+[cfg.layout, cfg.heroPct, cfg.fit, cfg.player, cfg.gap, cfg.margin, cfg.nameSize, settings.loadingRoleLabel === true ? 'rl1' : 'rl0'].join(',')
 ].join('|');
 if (cardSignatures[key] === sig && wrap.children[i]) continue;
 cardSignatures[key] = sig;
 var node = buildCard(side, slotNum, slot, player, settings, fresh);
 if (wrap.children[i]) wrap.replaceChild(node, wrap.children[i]);
 else wrap.appendChild(node);
-fitText(node.querySelector('.card-hero-name'), 18);
-fitText(node.querySelector('.player-name'), 18);
+fitText(node.querySelector('.player-name'), 16);
 }
 while (wrap.children.length > count) {
 var staleKey = side + '-' + wrap.children.length;
@@ -957,10 +1235,12 @@ wrap.removeChild(wrap.lastChild);
 function renderAll() {
 var st = store.state;
 if (!st) return;
+var settings = st.settings || {};
+applyLayout(settings);
 updateHeaderTeam('blue', st);
 updateHeaderTeam('red', st);
 updateHeaderCenter(st);
-els.hexBg.hidden = (st.settings || {}).showHexBg === false;
+els.hexBg.hidden = settings.showHexBg === false;
 renderCards('blue', st);
 renderCards('red', st);
 playSwap();
@@ -980,7 +1260,15 @@ void main.offsetWidth;
 main.classList.add('swapping');
 window.setTimeout(function () { main.classList.remove('swapping'); }, 520);
 }
-store.on('update', renderAll);
+store.on('update', function () {
+if (!store.state) return;
+var stamp = (store.state.settings && store.state.settings.roleIcons) || '';
+if (stamp !== roleIconStamp) {
+roleIconStamp = stamp;
+loadRoleIcons(renderAll);
+}
+renderAll();
+});
 function refitAfterFonts() {
 if (!document.fonts || !document.fonts.load) return;
 Promise.all([
@@ -995,10 +1283,11 @@ renderAll();
 var heroes = document.querySelectorAll('#blueCards .card-hero-name, #redCards .card-hero-name');
 for (var i = 0; i < heroes.length; i++) fitText(heroes[i], 18);
 var names = document.querySelectorAll('#blueCards .player-name, #redCards .player-name');
-for (var j = 0; j < names.length; j++) fitText(names[j], 18);
+for (var j = 0; j < names.length; j++) fitText(names[j], 16);
 }, function () { /* keep fallback-fit labels */ });
 }
 refitAfterFonts();
+loadRoleIcons(function () { if (store.state) renderAll(); });
 store.start();
 })();
 </script>

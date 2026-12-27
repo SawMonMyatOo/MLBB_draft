@@ -19,6 +19,7 @@ import (
 	"mlbb-draft/internal/draft"
 	"mlbb-draft/internal/jobs"
 	"mlbb-draft/internal/netfetch"
+	"mlbb-draft/internal/screen"
 	"mlbb-draft/internal/sse"
 	"mlbb-draft/internal/store"
 	"mlbb-draft/seed"
@@ -62,6 +63,8 @@ type ServiceConfig struct {
 	// HeroNetwork optionally replaces the client used for hero image
 	// downloads (tests point it at an httptest TLS server).
 	HeroNetwork *netfetch.Client
+	// ScreenClock overrides the clock used by the /screen countdown (tests).
+	ScreenClock screen.Clock
 }
 
 // Service owns the engine, store, asset pipeline, SSE hub and scheduler. All
@@ -109,7 +112,11 @@ type Service struct {
 	lastGameN int
 	// autoHideHeads is an atomic mirror of Settings.AutoHideHeadsSec so
 	// frameMu holders can start the auto-hide timer without taking s.mu.
-	autoHideHeads   atomic.Int64
+	autoHideHeads atomic.Int64
+	// /screen countdown clock and default timezone (config TZ).
+	screenClock     screen.Clock
+	screenTZ        string
+	renditionCache  sync.Map
 	portraitMu      sync.Mutex
 	portraitRunning bool
 	lastDraftStatus string
@@ -168,21 +175,26 @@ func NewServiceWith(ctx context.Context, cfg ServiceConfig, onReady func(*Servic
 		maxMB = 5
 	}
 	s := &Service{
-		st:         st,
-		hub:        sse.NewHub(256),
-		assets:     assets.New(st.AssetsDir(), int64(maxMB)<<20),
-		log:        cfg.Logger,
-		heroes:     heroes,
-		spells:     spells,
-		web:        cfg.Web,
-		maxUpload:  int64(maxMB) << 20,
-		wake:       make(chan struct{}, 1),
-		closed:     make(chan struct{}),
-		runDone:    make(chan struct{}),
-		sources:    cfg.Sources,
-		heroHTTP:   cfg.HeroHTTP,
-		heroNet:    cfg.HeroNetwork,
-		autoImport: cfg.AutoImportHeroes,
+		st:          st,
+		hub:         sse.NewHub(256),
+		assets:      assets.New(st.AssetsDir(), int64(maxMB)<<20),
+		log:         cfg.Logger,
+		heroes:      heroes,
+		spells:      spells,
+		web:         cfg.Web,
+		maxUpload:   int64(maxMB) << 20,
+		wake:        make(chan struct{}, 1),
+		closed:      make(chan struct{}),
+		runDone:     make(chan struct{}),
+		sources:     cfg.Sources,
+		heroHTTP:    cfg.HeroHTTP,
+		heroNet:     cfg.HeroNetwork,
+		autoImport:  cfg.AutoImportHeroes,
+		screenClock: cfg.ScreenClock,
+		screenTZ:    strings.TrimSpace(os.Getenv("TZ")),
+	}
+	if s.screenTZ == "" {
+		s.screenTZ = "Asia/Bangkok"
 	}
 	s.jobs = jobs.NewRegistry(func(j jobs.Job) { s.broadcastJob(j) })
 	s.loadHeroAvailability()
@@ -194,6 +206,8 @@ func NewServiceWith(ctx context.Context, cfg ServiceConfig, onReady func(*Servic
 	eng := s.newEngine(state)
 	eng.Recover(time.Now())
 	s.eng = eng
+	applyRenditionSizes(state.Settings.RenditionSizesJSON)
+	s.recoverScreenLocked()
 	s.lastGameN = state.Tournament.DisplayGameNumber()
 	s.lastGameRaw = state.Tournament.GameNumber()
 	s.lastDraftStatus = state.Draft.Status
@@ -298,6 +312,31 @@ func (s *Service) PhotoBytes(url string) ([]byte, error) {
 // ImportImageURL downloads (HTTPS, SSRF-checked) and stores an image.
 func (s *Service) ImportImageURL(ctx context.Context, rawURL string, kind assets.Kind) (string, error) {
 	return s.storeImageURL(ctx, rawURL, kind)
+}
+
+// SaveHeroImageBytes stores one manually uploaded hero image as both the
+// small square avatar and the full portrait rendition (each optimized for
+// its own limits), so a single uploaded artwork is usable everywhere.
+func (s *Service) SaveHeroImageBytes(b []byte) (avatar, portrait string, err error) {
+	avatar, err = s.storeImageBytes(b, assets.KindHeroAvatar)
+	if err != nil {
+		return "", "", err
+	}
+	portrait, err = s.storeImageBytes(b, assets.KindHeroPortrait)
+	if err != nil {
+		return "", "", err
+	}
+	return avatar, portrait, nil
+}
+
+// ImportHeroImageURL downloads one manually supplied hero image URL once and
+// stores it as both avatar and portrait renditions.
+func (s *Service) ImportHeroImageURL(ctx context.Context, rawURL string) (avatar, portrait string, err error) {
+	body, err := s.assets.DownloadImage(ctx, rawURL)
+	if err != nil {
+		return "", "", err
+	}
+	return s.SaveHeroImageBytes(body)
 }
 
 func (s *Service) Read() draft.State { return s.eng.Snapshot() }
@@ -480,7 +519,11 @@ func transitionToast(before, after draft.State) string {
 func (s *Service) nextDeadline() (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.eng.NextDeadline()
+	d, ok := s.eng.NextDeadline()
+	if sd, sok := s.screenDeadlineLocked(); sok && (!ok || sd.Before(d)) {
+		d, ok = sd, true
+	}
+	return d, ok
 }
 
 func (s *Service) run(ctx context.Context) {
@@ -531,11 +574,16 @@ func (s *Service) tick() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := s.eng.Snapshot()
-	if !s.eng.Tick(time.Now()) {
+	draftChanged := s.eng.Tick(time.Now())
+	screenChanged := s.tickScreenLocked()
+	if !draftChanged && !screenChanged {
 		return
 	}
 	after := s.eng.Snapshot()
 	s.commitStateLocked(after)
+	if screenChanged {
+		s.broadcastScreenLocked(after)
+	}
 	if msg := transitionToast(before, after); msg != "" {
 		s.toastLocked(after.Revision, msg)
 	}
@@ -688,6 +736,19 @@ func validateHero(h *draft.Hero) error {
 	}
 	h.CropX = clamp(h.CropX, 0, 100)
 	h.CropY = clamp(h.CropY, 0, 100)
+	// Migrate legacy single crop into per-usage crops.
+	if h.Crops == nil {
+		h.Crops = map[string]draft.Crop{}
+	}
+	if _, ok := h.Crops["loading"]; !ok {
+		h.Crops["loading"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
+	if _, ok := h.Crops["pick"]; !ok {
+		h.Crops["pick"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
+	if _, ok := h.Crops["ban"]; !ok {
+		h.Crops["ban"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
 	lanes := make([]string, 0, len(h.Lanes))
 	for _, l := range h.Lanes {
 		l = strings.TrimSpace(l)
@@ -792,6 +853,8 @@ func (s *Service) saveHero(h draft.Hero, create bool) (draft.Hero, error) {
 		h.PortraitMissing = false
 	}
 	normalizeHeroImages(&h)
+	s.ApplyPortraitMeta(&h)
+	s.clearRenditionCache()
 	if h.NeedsTier && (create || before.Tier != h.Tier) {
 		h.NeedsTier = false
 	}

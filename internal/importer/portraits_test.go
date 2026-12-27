@@ -5,12 +5,13 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,8 +22,7 @@ import (
 	"mlbb-draft/internal/store"
 )
 
-// solidPNG encodes a w×h opaque PNG. Large enough to classify as portrait art
-// when short side >= 400 or non-square long side >= 600.
+// solidPNG encodes a w×h opaque PNG for classifier/store fixtures.
 func solidPNG(t *testing.T, w, h int, c color.NRGBA) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -50,40 +50,78 @@ func writeHeroes(t *testing.T, dir string, heroes []draft.Hero) {
 	}
 }
 
-func officialRecord(name, smallmap string, extra map[string]any) map[string]any {
-	data := map[string]any{"name": name, "smallmap": smallmap}
-	for k, v := range extra {
-		data[k] = v
-	}
-	return map[string]any{
-		"id": "rec",
-		"data": map[string]any{
-			"hero_id": 100 + len(name),
-			"hero":    map[string]any{"data": data},
-		},
-	}
+type fandomPage struct {
+	file string // pageimage file title, e.g. Hero011-portrait.png
+	url  string // original image URL
 }
 
-func TestFetchPortraitsFallbackChainClassifyAndDefaults(t *testing.T) {
+// fandomHTTPDo serves the wiki's pageimages API for single-hero lookups. It
+// rejects every non-GET request so a test fails loudly if any official API
+// call is attempted during portrait fetching.
+type fandomHTTPDo struct {
+	pages       map[string]fandomPage
+	queries     atomic.Int32
+	nonGET      atomic.Int32
+	badQueries  atomic.Int32
+	searchCalls atomic.Int32
+}
+
+func (f *fandomHTTPDo) do(ctx context.Context, method, rawURL string, body []byte) ([]byte, error) {
+	if method != http.MethodGet {
+		f.nonGET.Add(1)
+		return nil, fmt.Errorf("unexpected %s %s", method, rawURL)
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	if q.Get("generator") != "" || q.Get("gsrsearch") != "" {
+		f.searchCalls.Add(1)
+		return nil, fmt.Errorf("generic file search must not be used: %s", rawURL)
+	}
+	if q.Get("action") != "query" || q.Get("prop") != "pageimages" || q.Get("piprop") != "original|name" {
+		f.badQueries.Add(1)
+		return nil, fmt.Errorf("unexpected wiki query: %s", rawURL)
+	}
+	f.queries.Add(1)
+	name := q.Get("titles")
+	page, ok := f.pages[name]
+	if !ok {
+		return []byte(`{"query":{"pages":[]}}`), nil
+	}
+	orig := map[string]any{"source": page.url}
+	env := map[string]any{
+		"query": map[string]any{
+			"pages": []map[string]any{{
+				"title": name, "pageimage": page.file, "original": orig,
+			}},
+		},
+	}
+	return json.Marshal(env)
+}
+
+func TestFetchPortraitsFandomOnlySingleImage(t *testing.T) {
 	dir := seedDir(t)
 
 	iconPNG := solidPNG(t, 256, 256, color.NRGBA{R: 200, G: 30, B: 30, A: 255})
 	wideArt := solidPNG(t, 640, 360, color.NRGBA{R: 20, G: 80, B: 160, A: 255})
-	tallArt := solidPNG(t, 480, 640, color.NRGBA{R: 30, G: 140, B: 70, A: 255})
-	fandomArt := solidPNG(t, 640, 420, color.NRGBA{R: 120, G: 60, B: 150, A: 255})
+	// The wiki's canonical Fandom portrait is 240×390; it must classify as
+	// portrait art rather than being rejected as a small icon.
+	tallArt := solidPNG(t, 240, 390, color.NRGBA{R: 30, G: 140, B: 70, A: 255})
 
 	var hits syncHits
 	imgSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		switch r.URL.Path {
-		case "/icon.png":
-			body = iconPNG
-		case "/art-wide.png":
+		case "/alpha.png":
 			body = wideArt
-		case "/art-tall.png":
+		case "/delta.png":
 			body = tallArt
-		case "/fandom-art.png":
-			body = fandomArt
+		case "/golf.png":
+			body = wideArt
+		case "/bad-icon.png":
+			body = iconPNG
 		default:
 			http.NotFound(w, r)
 			return
@@ -97,81 +135,48 @@ func TestFetchPortraitsFallbackChainClassifyAndDefaults(t *testing.T) {
 	pool.AddCert(imgSrv.Certificate())
 	client := netfetch.New(netfetch.Options{AllowPrivate: true, RootCAs: pool, Attempts: 1, Concurrency: 4})
 
-	// Official list: Alpha's top-ranked painting field is an icon (rejected by
-	// the classifier), its next field is real wide art; Delta/Foxtrot have
-	// tall art; Bravo has no usable official art and falls back to Fandom;
-	// Echo has no candidates at all; Charlie is manual.
-	official := map[string]any{
-		"code": 0, "message": "OK",
-		"data": map[string]any{
-			"records": []map[string]any{
-				officialRecord("Alpha", imgSrv.URL+"/icon.png", map[string]any{
-					"painting": imgSrv.URL + "/icon.png",
-					"splash":   imgSrv.URL + "/art-wide.png",
-				}),
-				officialRecord("Bravo", imgSrv.URL+"/icon.png", map[string]any{
-					"portrait": imgSrv.URL + "/icon.png",
-				}),
-				officialRecord("Delta", imgSrv.URL+"/icon.png", map[string]any{
-					"painting": imgSrv.URL + "/art-tall.png",
-				}),
-				officialRecord("Echo", imgSrv.URL+"/icon.png", nil),
-				officialRecord("Foxtrot", "", map[string]any{
-					"portrait": imgSrv.URL + "/art-tall.png",
-				}),
-			},
-			"total": 5,
-		},
-	}
-	officialJSON, _ := json.Marshal(official)
-
-	fandomSearch, _ := json.Marshal(map[string]any{
-		"query": map[string]any{
-			"pages": []map[string]any{
-				{"title": "File:Bravo Icon.png", "imageinfo": []map[string]any{{"url": imgSrv.URL + "/icon.png"}}},
-				{"title": "File:Bravo portrait.png", "imageinfo": []map[string]any{{"url": imgSrv.URL + "/fandom-art.png"}}},
-			},
-		},
-	})
-	var fandomSearches atomic.Int32
-	httpDo := func(ctx context.Context, method, rawURL string, body []byte) ([]byte, error) {
-		if method == http.MethodPost {
-			return officialJSON, nil
-		}
-		if strings.Contains(rawURL, "generator=search") {
-			fandomSearches.Add(1)
-			return fandomSearch, nil
-		}
-		return nil, errors.New("no fandom page")
-	}
+	wiki := &fandomHTTPDo{pages: map[string]fandomPage{
+		"Alpha":   {"Hero001-portrait.png", imgSrv.URL + "/alpha.png"},
+		"Charlie": {"Hero000-portrait.png", imgSrv.URL + "/placeholder.png"},
+		"Delta":   {"Hero004-portrait.png", imgSrv.URL + "/delta.png"},
+		// The wiki page image exists, but the single file is an icon and is
+		// rejected by the classifier. No second candidate may be tried.
+		"Echo": {"Hero005-portrait.png", imgSrv.URL + "/bad-icon.png"},
+		"Golf": {"Hero007-portrait.png", imgSrv.URL + "/golf.png"},
+	}}
 
 	heroes := []draft.Hero{
 		{ID: 1, Name: "Alpha", Avatar: "/seed/a.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
-		{ID: 2, Name: "Bravo", Avatar: "/seed/b.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
-		{ID: 3, Name: "Charlie", Avatar: "/seed/c.png", Portrait: "/seed/manual.png", PortraitKind: draft.PortraitKindManual},
+		{ID: 2, Name: "Bravo", Avatar: "/seed/b.png", Portrait: "/seed/manual.png", PortraitKind: draft.PortraitKindManual},
+		{ID: 3, Name: "Charlie", Avatar: "/seed/c.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
 		{ID: 4, Name: "Delta", Avatar: "/seed/d.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
 		{ID: 5, Name: "Echo", Avatar: "/seed/e.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
-		{ID: 6, Name: "Foxtrot", Avatar: "", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
+		{ID: 6, Name: "Foxtrot", Avatar: "/seed/f.png", Portrait: "/seed/old-art.png", PortraitKind: draft.PortraitKindArt},
+		{ID: 7, Name: "Golf", Avatar: "", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
 	}
 	writeHeroes(t, dir, heroes)
 
 	sum, err := FetchPortraits(context.Background(), PortraitFetchOptions{
 		DataDir:        dir,
-		OfficialURL:    "https://official.example/api",
 		FandomURL:      "https://fandom.example",
 		Client:         client,
-		HTTPDo:         httpDo,
+		HTTPDo:         wiki.do,
 		AllowPlainHTTP: true,
 		Concurrency:    2,
 	})
 	if err != nil {
 		t.Fatalf("FetchPortraits: %v", err)
 	}
-	if sum.Total != 6 || sum.Fetched != 4 || sum.Skipped != 1 || sum.Failed != 1 || sum.Missing != 1 {
+	if sum.Total != 7 || sum.Fetched != 3 || sum.Skipped != 2 || sum.Failed != 2 || sum.Missing != 2 {
 		t.Fatalf("summary = %+v (warnings=%v)", sum, sum.Warnings)
 	}
-	if fandomSearches.Load() == 0 {
-		t.Fatal("Fandom image search was never queried")
+	if wiki.nonGET.Load() != 0 || wiki.badQueries.Load() != 0 || wiki.searchCalls.Load() != 0 {
+		t.Fatalf("unexpected requests: nonGET=%d badQueries=%d search=%d", wiki.nonGET.Load(), wiki.badQueries.Load(), wiki.searchCalls.Load())
+	}
+	// Only heroes that need a fetch ask the wiki (Alpha, Charlie, Delta,
+	// Echo, Golf); manual Bravo and existing art Foxtrot are skipped first.
+	if got := wiki.queries.Load(); got != 5 {
+		t.Fatalf("wiki queries = %d, want 5", got)
 	}
 	all := loadHeroes(t, dir)
 	byName := map[string]draft.Hero{}
@@ -193,20 +198,20 @@ func TestFetchPortraitsFallbackChainClassifyAndDefaults(t *testing.T) {
 	}
 
 	bravo := byName["Bravo"]
-	if bravo.PortraitKind != draft.PortraitKindArt || bravo.PortraitMissing || bravo.Portrait == "" {
-		t.Fatalf("Bravo Fandom fallback = %+v", bravo)
+	if bravo.Portrait != "/seed/manual.png" || bravo.PortraitKind != draft.PortraitKindManual {
+		t.Fatalf("manual portrait overwritten: %+v", bravo)
 	}
-	assertAssetStored(t, dir, bravo.Portrait)
 
 	charlie := byName["Charlie"]
-	if charlie.Portrait != "/seed/manual.png" || charlie.PortraitKind != draft.PortraitKindManual {
-		t.Fatalf("manual portrait overwritten: %+v", charlie)
+	if charlie.Portrait != "" || !charlie.PortraitMissing || charlie.PortraitKind != draft.PortraitKindIconFallback {
+		t.Fatalf("Charlie placeholder portrait must be rejected: %+v", charlie)
 	}
 
 	delta := byName["Delta"]
 	if delta.Portrait == "" || delta.PortraitKind != draft.PortraitKindArt || delta.PortraitMissing {
 		t.Fatalf("Delta = %+v", delta)
 	}
+	assertAssetStored(t, dir, delta.Portrait)
 	// Tall art: cropX 50, cropY 20.
 	if delta.CropX != 50 || delta.CropY != 20 {
 		t.Fatalf("Delta crop = %v,%v, want 50,20", delta.CropX, delta.CropY)
@@ -214,46 +219,59 @@ func TestFetchPortraitsFallbackChainClassifyAndDefaults(t *testing.T) {
 
 	echo := byName["Echo"]
 	if echo.Portrait != "" || !echo.PortraitMissing || echo.PortraitKind != draft.PortraitKindIconFallback {
-		t.Fatalf("Echo should stay missing with icon fallback: %+v", echo)
+		t.Fatalf("Echo icon-classified portrait must be rejected: %+v", echo)
+	}
+	// Exactly one image was downloaded for Echo; there is no second candidate.
+	echoHits := 0
+	for _, p := range hits.snapshot() {
+		if p == "/bad-icon.png" {
+			echoHits++
+		}
+	}
+	if echoHits != 1 {
+		t.Fatalf("Echo image downloads = %d, want exactly 1 (all hits: %v)", echoHits, hits.snapshot())
 	}
 
 	foxtrot := byName["Foxtrot"]
-	if foxtrot.Portrait == "" || foxtrot.Avatar == "" || foxtrot.Avatar == foxtrot.Portrait {
-		t.Fatalf("Foxtrot should generate an avatar from missing avatar: %+v", foxtrot)
-	}
-	assertAssetStored(t, dir, foxtrot.Portrait)
-	assertAssetStored(t, dir, foxtrot.Avatar)
-	if foxtrot.PortraitKind != draft.PortraitKindArt || foxtrot.PortraitMissing {
-		t.Fatalf("Foxtrot kind = %+v", foxtrot)
-	}
-	if foxtrot.CropX != 50 || foxtrot.CropY != 20 {
-		t.Fatalf("Foxtrot crop = %v,%v, want 50,20", foxtrot.CropX, foxtrot.CropY)
-	}
-	if foxtrot.Img != foxtrot.Avatar {
-		t.Fatalf("Foxtrot Img should mirror avatar: img=%q avatar=%q", foxtrot.Img, foxtrot.Avatar)
+	if foxtrot.Portrait != "/seed/old-art.png" || foxtrot.PortraitKind != draft.PortraitKindArt {
+		t.Fatalf("existing art overwritten without Force: %+v", foxtrot)
 	}
 
-	// A second run with OnlyMissing skips every fetched art but still retries
-	// Echo (missing) and leaves manual Charlie alone.
+	golf := byName["Golf"]
+	if golf.Portrait == "" || golf.Avatar == "" || golf.Avatar == golf.Portrait {
+		t.Fatalf("Golf should generate an avatar from missing avatar: %+v", golf)
+	}
+	assertAssetStored(t, dir, golf.Portrait)
+	assertAssetStored(t, dir, golf.Avatar)
+	if golf.PortraitKind != draft.PortraitKindArt || golf.PortraitMissing {
+		t.Fatalf("Golf kind = %+v", golf)
+	}
+	if golf.Img != golf.Avatar {
+		t.Fatalf("Golf Img should mirror avatar: img=%q avatar=%q", golf.Img, golf.Avatar)
+	}
+
+	// A second run with OnlyMissing skips every fetched/existing art hero
+	// and manual Bravo, but retries the two still-missing heroes.
 	beforeHits := hits.snapshot()
 	sum2, err := FetchPortraits(context.Background(), PortraitFetchOptions{
 		DataDir:        dir,
 		OnlyMissing:    true,
-		OfficialURL:    "https://official.example/api",
 		FandomURL:      "https://fandom.example",
 		Client:         client,
-		HTTPDo:         httpDo,
+		HTTPDo:         wiki.do,
 		AllowPlainHTTP: true,
 	})
 	if err != nil {
 		t.Fatalf("second FetchPortraits: %v", err)
 	}
-	// Skipped: 4 fetched art + manual Charlie. Echo is retried and fails.
-	if sum2.Fetched != 0 || sum2.Skipped != 5 || sum2.Failed != 1 || sum2.Missing != 1 {
+	// Skipped: Alpha, Delta, Golf (art) + Foxtrot (art) + manual Bravo.
+	// Charlie/Echo are retried and fail again.
+	if sum2.Fetched != 0 || sum2.Skipped != 5 || sum2.Failed != 2 || sum2.Missing != 2 {
 		t.Fatalf("OnlyMissing summary = %+v", sum2)
 	}
-	if got := hits.snapshot(); len(got) != len(beforeHits) {
-		t.Fatalf("OnlyMissing downloaded images again: before=%v after=%v", beforeHits, got)
+	afterHits := hits.snapshot()
+	if len(afterHits) != len(beforeHits)+1 || afterHits[len(afterHits)-1] != "/bad-icon.png" {
+		t.Fatalf("OnlyMissing image downloads = %v -> %v, want only Echo retried once", beforeHits, afterHits)
 	}
 }
 
@@ -286,23 +304,10 @@ func TestFetchPortraitsNeverOverwritesManualOrEdited(t *testing.T) {
 	pool.AddCert(imgSrv.Certificate())
 	client := netfetch.New(netfetch.Options{AllowPrivate: true, RootCAs: pool, Attempts: 1})
 
-	official := map[string]any{
-		"code": 0, "message": "OK",
-		"data": map[string]any{
-			"records": []map[string]any{
-				officialRecord("Manual Hero", "", map[string]any{"portrait": imgSrv.URL + "/portrait.png"}),
-				officialRecord("Edited Hero", "", map[string]any{"portrait": imgSrv.URL + "/portrait.png"}),
-			},
-			"total": 2,
-		},
-	}
-	officialJSON, _ := json.Marshal(official)
-	httpDo := func(ctx context.Context, method, rawURL string, body []byte) ([]byte, error) {
-		if method == http.MethodPost {
-			return officialJSON, nil
-		}
-		return nil, errors.New("fandom disabled")
-	}
+	wiki := &fandomHTTPDo{pages: map[string]fandomPage{
+		"Manual Hero": {"Hero901-portrait.png", imgSrv.URL + "/manual.png"},
+		"Edited Hero": {"Hero902-portrait.png", imgSrv.URL + "/edited.png"},
+	}}
 	writeHeroes(t, dir, []draft.Hero{
 		{ID: 1, Name: "Manual Hero", Avatar: "/seed/m.png", Portrait: "/seed/manual.png", PortraitKind: draft.PortraitKindManual},
 		{ID: 2, Name: "Edited Hero", Avatar: "/seed/e.png", Portrait: "/seed/edited.png", PortraitKind: draft.PortraitKindArt, Edited: []string{"portrait"}},
@@ -314,10 +319,9 @@ func TestFetchPortraitsNeverOverwritesManualOrEdited(t *testing.T) {
 			DataDir:        dir,
 			Force:          force,
 			OverwriteEdits: overwrite,
-			OfficialURL:    "https://official.example/api",
 			FandomURL:      "https://fandom.example",
 			Client:         client,
-			HTTPDo:         httpDo,
+			HTTPDo:         wiki.do,
 			AllowPlainHTTP: true,
 		})
 		if err != nil {
@@ -345,6 +349,9 @@ func TestFetchPortraitsNeverOverwritesManualOrEdited(t *testing.T) {
 		t.Fatalf("force-only summary = %+v", sum)
 	}
 	checkUntouched("force without overwrite")
+	if wiki.queries.Load() != 0 {
+		t.Fatalf("skipped manual/edited heroes must not query the wiki, got %d", wiki.queries.Load())
+	}
 
 	// Without Force, existing art is skipped regardless.
 	if sum := run(false, false); sum.Fetched != 0 || sum.Skipped != 2 {
@@ -373,36 +380,29 @@ func TestFetchPortraitsNeverOverwritesManualOrEdited(t *testing.T) {
 
 func TestFetchPortraitsDryRunAndSelected(t *testing.T) {
 	dir := seedDir(t)
-	official := map[string]any{
-		"code": 0, "message": "OK",
-		"data": map[string]any{
-			"records": []map[string]any{
-				officialRecord("One", "", map[string]any{"portrait": "https://cdn.example/one.png"}),
-				officialRecord("Two", "", map[string]any{"portrait": "https://cdn.example/two.png"}),
-			},
-			"total": 2,
-		},
-	}
-	officialJSON, _ := json.Marshal(official)
-	httpDo := func(ctx context.Context, method, rawURL string, body []byte) ([]byte, error) {
-		if method == http.MethodPost {
-			return officialJSON, nil
-		}
-		return nil, errors.New("fandom disabled")
-	}
+	wiki := &fandomHTTPDo{pages: map[string]fandomPage{
+		"One": {"Hero911-portrait.png", "https://static.wiki.example/one.png"},
+		"Two": {"Hero912-portrait.png", "https://static.wiki.example/two.png"},
+	}}
 	writeHeroes(t, dir, []draft.Hero{
 		{ID: 1, Name: "One", Avatar: "/seed/1.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
 		{ID: 2, Name: "Two", Avatar: "/seed/2.png", PortraitKind: draft.PortraitKindIconFallback, PortraitMissing: true},
 	})
 	sum, err := FetchPortraits(context.Background(), PortraitFetchOptions{
 		DataDir: dir, HeroIDs: []int{1}, DryRun: true,
-		OfficialURL: "https://official.example/api", FandomURL: "https://fandom.example", HTTPDo: httpDo,
+		FandomURL: "https://fandom.example", HTTPDo: wiki.do,
 	})
 	if err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
 	if sum.Total != 1 || sum.Fetched != 1 || !sum.DryRun {
 		t.Fatalf("dry-run summary = %+v", sum)
+	}
+	if got := wiki.queries.Load(); got != 1 {
+		t.Fatalf("dry-run wiki queries = %d, want 1 (selected only)", got)
+	}
+	if len(wiki.pages) != 2 || wiki.nonGET.Load() != 0 {
+		t.Fatalf("unexpected wiki activity")
 	}
 	all := loadHeroes(t, dir)
 	for _, h := range all {

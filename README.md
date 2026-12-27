@@ -36,6 +36,9 @@ Open:
 | `http://localhost:3000/display` | 1920×1080 broadcast display overlay (OBS browser source) |
 | `http://localhost:3000/loading` | 1920×1080 loading screen overlay (OBS browser source) |
 | `http://localhost:3000/frame` | 1920×1080 transparent broadcast frame overlay (OBS browser source) |
+| `http://localhost:3000/screen` | 1920×1080 pre-show / break / up-next / ending screen with the shared countdown (OBS browser source) |
+| `http://localhost:3000/screen/starting`, `/break`, `/next`, `/ending` | The same screen locked to one mode (ignores live mode changes; also `/screen?mode=<mode>&lock=1`) |
+| `http://localhost:3000/control` | Quick operator page: player heads, lineups, and screen mode + countdown controls |
 | `http://localhost:3000/healthz` | Health check (`ok`) |
 
 On Windows without `make`, use the `go build` / `go run` commands shown above.
@@ -50,8 +53,9 @@ On Windows without `make`, use the `go build` / `go run` commands shown above.
 | `MAX_UPLOAD_MB` | `5` | Upload / image-import size limit in MiB (also caps portraits fetched by `import-heroes`). |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `KEEP_ORIGINALS` | `false` | Keep raw uploads in `assets/originals/`. |
-| `MLBB_API_APP_ID`, `MLBB_API_SOURCE_IDS`, `MLBB_API_AUTHORIZATION` | *(empty)* | Official hero feed credentials (see *Hero import / sync*). Without them the Fandom wiki is used. |
-| `MLBB_FANDOM_BASE_URL` | `https://mobile-legends.fandom.com` | Override the fallback wiki. |
+| `TZ` | `Asia/Bangkok` | Default timezone for `/screen` target-clock countdowns (`POST /api/screen/countdown/set` with `kind:"target"` and no `tz`). |
+| `MLBB_API_APP_ID`, `MLBB_API_SOURCE_IDS`, `MLBB_API_AUTHORIZATION` | *(empty)* | Official hero metadata feed credentials (see *Hero import / sync*). Without them Fandom is used for metadata too. Hero images are always fetched from Fandom only. |
+| `MLBB_FANDOM_BASE_URL` | `https://mobile-legends.fandom.com` | Override the Fandom wiki used for hero portraits/icons and fallback metadata. |
 | `AUTO_IMPORT_HEROES` | `false` | Import new heroes automatically after a check. |
 
 > **Set `ADMIN_TOKEN` whenever the port is reachable by anyone else.** Overlays
@@ -113,7 +117,7 @@ revision counter and the SSE stream.
 
 ### OBS overlays
 
-Create three **Browser Sources** at **1920×1080** (no custom CSS needed):
+Create four **Browser Sources** at **1920×1080** (no custom CSS needed):
 
 - `http://<server>:3000/display` — broadcast display: team names, codes, logos, scores,
   tournament footer, timer digits and bar, the acting team's action label
@@ -144,6 +148,29 @@ Create three **Browser Sources** at **1920×1080** (no custom CSS needed):
   `blueTintSoft`, `redTintSoft`) that can be recoloured in the profile. A stored
   `ucsm-default` profile that still carries the old palette is upgraded to the new
   bundled layout automatically on start; recoloured or edited profiles are left alone.
+
+- `http://<server>:3000/screen` — pre-show / break / up-next / ending screen. Follows
+  the live mode from the admin **Screens** section (or `/control`); `/screen/starting`,
+  `/screen/break`, `/screen/next`, `/screen/ending` (and `?lock=1`) stay locked to one
+  mode and ignore live mode changes so a second OBS scene can sit on a fixed board. It is
+  theme-aware (tokens, bundled fonts, contrast engine), opaque by default and optionally
+  fades to transparent at zero, with an animated navy/gradient/hex/particle background
+  (or an optional image/WebM/MP4 background), header (season/tournament/stage/university
+  logo), editable per-mode headline, countdown (`HH:MM:SS` over an hour, `MM:SS` below)
+  in a chamfered glass panel with optional bar/ring, editable "LIVE IN" label, last-60s
+  warning accent, a one-shot "10…1" full-screen overlay, Up Next card, schedule rail
+  (≤6), casters, sponsors, socials, ticker, and on ENDING a match-result block with
+  series score, winner highlight, next match, thank-you message and optional credits.
+  Mode switches play a 600 ms two-team-colour wipe with a content cross-fade
+  (transform/opacity only). The countdown is server-authoritative (`internal/screen`),
+  clients render from `endsAtMs` + the server clock offset, so two screens agree within
+  one second. Paused countdowns freeze silently; an optional pause indicator on stream
+  is off by default. At zero the on-zero text shows for the hold time, the chime plays
+  once, then the page holds, fades out (800 ms) or clears to the background/none. A
+  reload while already at zero renders the post-zero state without replaying the intro.
+  Images and fonts are preloaded/decoded (`document.fonts.ready`) before first paint,
+  the last good payload is kept when SSE drops, and background music (MP3/OGG/M4A, off
+  by default) is optional — in OBS use **Control audio via OBS** on the Browser Source.
 
 The display and loading pages preload and decode every hero avatar and portrait (plus team
 logos and spell icons) referenced by the current state before showing them, keep their own
@@ -246,17 +273,41 @@ admin UI does not expose it.
 
 ---
 
-## Hero import / sync from official sources
+## Hero import / sync (metadata: official or Fandom; images: Fandom only)
 
-Hero data (images, names, roles, lanes and extra info) can be pulled from the official
-Mobile Legends site instead of uploading everything by hand.
+Hero data (names, roles, lanes and extra info) can be pulled from the official Mobile
+Legends site or the Fandom wiki instead of uploading everything by hand. **Hero images
+are always fetched from the MLBB Fandom wiki only**, regardless of which metadata source
+was selected: no official CDN image URL is downloaded, and no generic wiki file search
+is performed.
 
-- **Official (primary)**: the JSON API behind `https://www.mobilelegends.com/hero`
+- **Official (metadata)**: the JSON API behind `https://www.mobilelegends.com/hero`
   (`api.gms.moontontech.com/api/gms/source/<appId>/<sourceId>`).
-- **Fandom (fallback)**: the public MediaWiki API of the Mobile Legends wiki. The list
-  page only transcludes a template, so the adapter follows it to the rendered hero table
-  and reads name, icon, roles and lane recommendations.
+- **Fandom (metadata fallback, and the only image source)**: the public MediaWiki API of
+  the Mobile Legends wiki. The list page only transcludes a template, so the adapter
+  follows it to the rendered hero table and reads name, icon, roles and lane
+  recommendations.
 - **Manual**: the existing upload form stays.
+
+**Portrait fetching rules.** *Fetch missing / Fetch all / Fetch selected / Re-fetch
+portrait*, `import-heroes`, and hero sync with *Fetch images* all ask the wiki for the
+hero page's `pageimages` original. Exactly one candidate per hero is accepted: the
+canonical `HeroNNN-portrait.png` file (the wiki's pure default-skin portrait art). Icons,
+skin splash art, display models, merged screenshots, the generic `Hero000-portrait.png`
+placeholder and results from other heroes are rejected before any image download. The
+downloaded image must still pass the portrait-art classifier; if it does not, the hero is
+reported as missing and **no second candidate is tried**. The canonical 240×390
+`HeroNNN-portrait.png` dimensions are accepted as portrait art (not mistaken for a small
+icon). Avatars come from the wiki hero-list icon (or a face crop of the portrait when no
+icon/avatar exists). If Fandom's `static.wikia.nocookie.net` CDN answers with a
+Cloudflare challenge page instead of the image, that exact Fandom file is retried
+through the `images.weserv.nl` image-proxy transport; no other image source is used.
+
+**Manual hero images.** Uploading a file or pasting an image URL in the Add/Edit Hero
+dialog stores the image as both a square avatar (≤256 px) and a portrait (≤1280 px long
+side, WebP) and replaces both existing variants, including a previously imported
+portrait. The same image is used in the admin grid, pick/ban slots, loading cards and
+confirm dialog.
 
 ### Copying the official credentials
 
@@ -275,13 +326,14 @@ and never compiled in:
    export MLBB_API_AUTHORIZATION='<authorization header value>'
    ```
 
-Without those values the Fandom wiki is used automatically. The list response is parsed
-loosely: `hero_id`, `hero.data.name`, `hero.data.smallmap` (protocol-relative URLs are
-upgraded to HTTPS), `hero.data.sortid[].data.sort_title` (role) and
+Without those values the Fandom wiki is used for metadata automatically. The official
+list response is parsed loosely for metadata: `hero_id`, `hero.data.name`,
+`hero.data.sortid[].data.sort_title` (role) and
 `hero.data.roadsort[].data.road_sort_title` (lane) are mapped when present; the empty
-`""` placeholders the live API appends to tag arrays are skipped; any large portrait
-field (`cover`, `large_map`, `splash`) becomes the portrait variant. Unknown extra fields
-are kept in `Hero.Info` and shown read-only on the hero editor.
+`""` placeholders the live API appends to tag arrays are skipped. Official image fields
+(`smallmap`, `cover`, `large_map`, `splash`, …) are kept only as read-only info in
+`Hero.Info`; they are never downloaded during sync or portrait fetch. Unknown extra
+fields are shown read-only on the hero editor.
 
 ### Bundled offline artwork (no credentials needed)
 
@@ -296,8 +348,12 @@ with the hero editor or the team pages whenever you have your own photos.
 ### Two image variants
 
 Each hero keeps an **avatar** (small square icon: hero grid, ban slots, confirm dialog)
-and a **portrait** (large art: pick slots, loading screen). If the source only provides
-one image it is used for both. Both honor the admin's `cropX/cropY` (object-position).
+and a **portrait** (one canonical Fandom `HeroNNN-portrait.png`, pure hero art: pick
+slots, loading screen, confirm dialog). If no avatar exists, a face crop of the portrait
+is generated; if no canonical portrait exists, the hero is flagged *icon only* and falls
+back to the avatar on air (the operator can still upload a manual image, which replaces
+both variants). Both honor the admin's `cropX/cropY` and the per-usage `crops`
+(object-position + zoom).
 A hero imported without a confirmed tier gets tier `B` plus a visible *needs tier* marker.
 
 ### Sync Heroes (admin → Hero Pool)
@@ -307,7 +363,9 @@ official credentials are missing — no key needed), press **Check for updates**
 (a background job with a progress bar; `POST /api/heroes/sync` returns a job id, polled
 with `GET /api/jobs/{id}` or watched through SSE `job` events) and review the diff tabs
 **New** (checked by default), **Updated**, **Unchanged** and **Local-only**. *Import
-selected* downloads and compresses the images and adds or updates the heroes.
+selected* adds or updates the heroes and, when image fetching is enabled, resolves each
+portrait from the Fandom wiki's canonical `HeroNNN-portrait.png` (one image per hero) and
+each avatar from the Fandom hero-list icon before downloading and compressing them.
 "Import selected" only applies the rows you tick in the current tab: it adds new heroes,
 applies changed roles/lanes/images, and rows in *Unchanged* or *Local-only* are never
 touched. Hero art itself is already bundled offline (see below), so syncing is only for
@@ -350,16 +408,38 @@ stripped, all metadata removed):
 | Type | Max size | Target file size |
 | --- | --- | --- |
 | Hero avatar | 256×256 | ≤ 25 KB |
-| Hero portrait | 640 px wide | ≤ 90 KB |
-| Team logo | 512 px long side | ≤ 40 KB (alpha kept) |
+| Hero portrait | 1280 px long side (never upscaled) | ≤ 220 KB (lossy WebP q85–90, alpha kept, quality floor 75) |
+| Hero/team logo | 512 px long side | ≤ 40 KB (alpha kept) |
 | Player photo (9:16 cutout) | 540×960 | ≤ 130 KB (alpha kept) |
 | Spell icon | 128×128 | ≤ 12 KB |
+| Role / lane icon (`icon`) | 128×128 | ≤ 12 KB (alpha kept; SVG kept sanitized) |
 
 **Format policy.** Output is WebP when libwebp is available. Lossy WebP starts at quality
 80 for opaque images (alpha-capable WebP for logos and cutouts); if the result is above
 the target the quality drops in steps of 5 down to a floor of 60, then the dimensions
 shrink by 10% and the ladder restarts. Raw uploads are kept in `assets/originals/` only
 when `KEEP_ORIGINALS=true` (default false).
+
+**Per-usage renditions (`/r/{portraitHash}/{usage}.webp`).** Hero art is never served
+from the raw portrait at arbitrary sizes and never upscaled. `GET
+/r/<portraitHash>/<usage>.webp` (`usage` = `loading`, `pick`, `ban`, `dialog`) crops the
+stored portrait with the hero's per-usage crop (or the default centre crop), resizes with
+Catmull-Rom to the usage target at 2× CSS size and encodes WebP q≥85, ≤150 KB. Default
+targets: loading 344×940, pick 248×480, ban 280×280, dialog 480×720 (all editable in
+Admin → Loading screen → Rendition sizes). When the source is smaller than 2× the target
+the largest non-upscaled size is generated and the response carries `X-Rendition-Low-Res:
+1` (and the hero card shows `LOW-RES`). Responses are `Cache-Control: public,
+max-age=31536000, immutable` with a strong ETag, honour `If-None-Match` and expose
+`X-Rendition-Usage`, `X-Rendition-Width`, `X-Rendition-Height`, `X-Rendition-Quality`.
+Renditions are regenerated lazily when the crop, portrait or size table changes. Each
+hero keeps `crops: {loading:{x,y,zoom}, pick:{…}, ban:{…}}`; legacy `cropX/cropY` migrate
+into all three. The hero dialog includes a **Resize & crop preview** editor: a large
+draggable portrait preview, Crop X / Crop Y / Zoom sliders, three live card-shaped
+previews (Loading, Pick, Ban) that can be clicked to switch usage, **Face focus** and
+**Reset crop**. A readout shows the source pixel dimensions and the stored resize result
+(fitted to 1280 px long side, never upscaled) plus a `LOW-RES` warning when the stored
+short side is under 600 px, so the operator can edit the framing before saving. Uploads,
+URL imports and fetched portraits all use this editor.
 
 **Encoder strategy, and why.** Go's standard library cannot encode lossy WebP. The app
 uses (a) the `cwebp` binary from libwebp-tools when it is on `PATH` — the Docker image
@@ -473,7 +553,7 @@ mlbb-draft import-heroes --file roster.json --data ./data --no-images
 | (bundled) | Hero, spell and player images under `web/site/seed/` are imported automatically on a fresh start. |
 | `--force` | Overwrite fields the admin edited by hand. |
 | `--no-images` | Import metadata only; never download portraits (empty `img` stays empty — the app never hotlinks). |
-| `--refresh-images` | Download source portraits again and replace images that are already stored locally. |
+| `--refresh-images` | With `--file`: re-download images from the source file and replace images already stored locally. Online `--source official\|fandom` imports resolve portraits from the Fandom wiki only. |
 | `--prune` | Remove catalog heroes that are not present in the source. |
 | `--dry-run` | Report what would change; writes no files and downloads no images. |
 
@@ -539,6 +619,7 @@ DATA_DIR/
 ├── heroes.json    hero catalog
 ├── spells.json    battle spell catalog
 ├── hero-check.json   last background hero-source check (badge)
+├── screen-media/  uploaded /screen background videos (WebM/MP4 ≤50 MB) and music (MP3/OGG/M4A ≤20 MB)
 └── assets/
     ├── ab/
     │   └── abcdef…64 hex….webp|jpg|png   content-addressed images, /assets/ab/<hash>.<ext>
@@ -565,7 +646,17 @@ events. Errors are `{ "error": "...", "code": "..." }`.
 | --- | --- | --- |
 | `GET /healthz` | public | Health check. |
 | `GET /api/state`, `GET /api/heroes`, `GET /api/spells` | public | Current state and catalogs. |
-| `GET /api/events` | public | SSE stream: `snapshot`, `state`, `heroes`, `spells`, `toast` (with optional `action`), `job`, `heroesAvailable`, `frame` (carries its own `rev`; not replayed). |
+| `GET /api/events` | public | SSE stream: `snapshot`, `state`, `heroes`, `spells`, `toast` (with optional `action`), `job`, `heroesAvailable`, `frame`, `screen` (`{rev,state}` + resolved payload; carries its own `rev`; not replayed). |
+| `GET /r/{portraitHash}/{usage}.webp` | public | Sharp per-usage hero rendition (`loading\|pick\|ban\|dialog`), immutable cache + strong ETag. |
+| `GET /api/screen`, `GET /api/screen/media/{name}` | public | Fully resolved `/screen` payload (`rev`, `state`, mode, countdown, content, backgroundKind/Url, musicUrl, teams, casters, sponsors, role icons, rendition sizes, `serverNowMs`, `timezone`); uploaded screen media. |
+| `POST /api/screen/media?kind=bg\|music` | admin | Multipart upload of a background video / music file (magic-byte validated; `415 UNSUPPORTED_MEDIA`). |
+| `POST /api/screen/mode`, `PUT /api/screen/content` | admin | Set the live mode (`starting\|break\|next\|ending`); save per-mode content toggles/text/on-zero settings, background, music. |
+| `POST /api/screen/countdown/start\|pause\|resume\|reset\|skip\|set\|add` | admin | Server-authoritative countdown controls (`set`: `{kind:"duration",durationMs}` or `{kind:"target",time:"HH:MM",date?,tz?}`; `add`: `{deltaMs}`). Clamps to `[0, 99:59:59]`; errors `INVALID_TIME`, `TIME_OUT_OF_RANGE`. |
+| `GET\|POST /api/screen/presets`, `PATCH\|DELETE /api/screen/presets/{id}`, `POST /api/screen/presets/{id}/start` | admin | Saved countdown presets (name, duration/target, mode, label) and one-click start with optional mode switch. |
+| `GET\|POST /api/screen/schedule`, `PATCH\|DELETE /api/screen/schedule/{id}`, `POST /api/screen/schedule/reorder`, `POST /api/screen/schedule/csv` | admin | Schedule rail (≤6 items: time, teamA, teamB, stage, status) and paste-from-CSV import. |
+| `GET\|POST\|PUT /api/screen/ticker`, `DELETE /api/screen/ticker/{index}` | admin | Ticker messages (≤12 messages, each ≤180 chars). |
+| `GET\|POST /api/screen/socials`, `PATCH\|DELETE /api/screen/socials/{id}`, `POST /api/screen/socials/reorder` | admin | Social handles (≤5; icon Facebook/TikTok/YouTube/Instagram/X/Discord + handle). |
+| `GET /api/role-icons`, `PUT /api/role-icons`, `POST /api/role-icons/pack` | admin (`GET` admin-gated list) | Resolved role/lane icons (uploaded > imported > bundled) and one-click icon-pack ZIP import. |
 | `GET /api/frame`, `GET /api/frame/profiles`, `GET /api/frame/profiles/{id}`, `GET /api/frame/profiles/{id}/export`, `GET /api/frame/working` | public (`working` admin) | Live frame payload (active profile, resolved media, casters, `testPattern`), profile list/detail/export, working copy. |
 | `POST \| PUT \| PATCH \| DELETE /api/frame/profiles…`, `POST /api/frame/import`, `PUT /api/frame/working`, `POST /api/frame/publish`, `POST /api/frame/testpattern` | admin | Frame profile CRUD, duplicate/activate, import, working-copy edits/publish and test-pattern toggle. |
 | `POST /api/series/score`, `PATCH /api/series`, `POST /api/series/reset` | admin | Direct score adjustment, bounded series settings (`bestOf`, `gameNo` 0..BestOf, `season`), reset scores + Game No to 0. |
@@ -660,9 +751,11 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
 - **Overlay images look shifted** — portraits use `object-position`; adjust the X/Y crop
   sliders in the hero editor. Missing images intentionally show initials rather than
   fetching anything from the internet.
-- **`import-heroes` fails to reach the official API** — it needs outbound HTTPS to
-  `api.gms.moontontech.com` and the portrait CDN. Use `--source <file>` with an exported
-  roster JSON to import offline; use `--no-images` for metadata only.
+- **`import-heroes` fails to reach the official API** — official metadata needs outbound
+  HTTPS to `api.gms.moontontech.com`; use `--source fandom` (or no credentials) to read
+  metadata from the wiki. Hero images always need outbound HTTPS to
+  `mobile-legends.fandom.com` and `static.wikia.nocookie.net`; use `--no-images` for
+  metadata only, or `--source <file> --no-images` to import offline.
 - **Docker container restarts or data disappears after recreation** — data lives in the
   `mlbb-data` volume (or your bind mount). `docker compose down -v` deletes the volume.
 - **Port already in use** — set `PORT` (compose `.env` or environment) to another port.
@@ -673,6 +766,277 @@ Front-end ground rules kept by the tests in `web/web_test.go`:
   libwebp-tools (the Docker image includes it) to store WebP instead.
 - **`mlbb-draft optimize` warns about oversized files** — extremely noisy art may stay
   above its target even at the smallest dimension; the table still prints real savings.
+
+---
+
+## Seventh follow-up — sharp art, lane icons, `/display` roles, `/screen`
+
+### Sharp hero art and per-usage renditions
+- Hero-art slots (`/loading` cards, `/display` picks/bans, the hero dialog preview) use
+  the portrait asset, never the circular avatar, never upscaled, with
+  `image-rendering: auto`, `decoding="async"` and `await img.decode()` before reveal.
+  There is no `filter: blur`, no `backdrop-filter` over art, no `transform: scale()>1` and
+  no `will-change: transform` on large images.
+- Stored hero portraits are at most 1280 px on the long side (never upscaled), lossy WebP
+  q85–90 (alpha kept), target ≤ 220 KB, floor q75. Admin hero cards show the stored
+  resolution and flag heroes whose short side is under 600 px as `LOW-RES` with a
+  one-click **Re-fetch portrait**. Hero cards also show the stored file size.
+- `GET /r/{portraitHash}/{usage}.webp` serves `loading|pick|ban|dialog` renditions from
+  the per-usage crop (Catmull-Rom to the 2× CSS target, never above source, WebP q≥85,
+  ≤150 KB, immutable cache + strong ETag, lazy regeneration on crop/portrait/size-table
+  change, `lowRes` when the source cannot fill 2×). The size table lives in Admin →
+  Loading screen → Rendition sizes (defaults loading 344×940, pick 248×480, ban 280×280,
+  dialog 480×720).
+- Hero crops: `crops: {loading, pick, ban}` each with `{x, y, zoom}` (`x`/`y` in percent,
+  `zoom` 1.0–2.5; cover never zooms below what fills the slot). Old `cropX`/`cropY`
+  values fan out into all three on migration/save. The hero dialog shows the three
+  card-shaped previews, a usage selector, a zoom slider and **Face focus**.
+
+### `/loading` layouts and preflight
+- `loadingLayout` presets: **split** (default — 172×745 cards, 10 cards, 8 px gaps, 40 px
+  centre gap, 48 px side margins; ~63 % hero zone using the loading rendition; ~37 % dark
+  team-tinted plate with the player cutout bottom-aligned, overflowing the hero zone by up
+  to 60 px with a soft top fade, player name below, lane icon), **overlay** (previous look,
+  sharp) and **tall** (~78 % hero zone, smaller player). Options: fit `cover` (default,
+  per-hero crop) or `contain-top`, hero zone height %, player photo `overlay|below|off`,
+  card gap, side margins, player name size (autoFit floor 16 px), role label toggle.
+  Header, `AWAITING PICK`, swap animation and contrast rules are unchanged; Myanmar names
+  keep line-height ≥ 1.5.
+- Admin → Loading screen → **Preflight panel** lists every card's hero, rendition size,
+  source resolution and ratio, with ✓ or `LOW-RES ⚠` and a **Fix** link to re-fetch or
+  upload art. Player photos use the existing 540×960 cutouts; renditions are never
+  upscaled.
+
+### Role and lane icons
+- Resolution order: (1) Media Library folder **Roles** icons uploaded by the operator
+  (Admin → Branding → Role icons picker, or **Upload icon pack** ZIP matching
+  `exp.png`, `jungle.png`, `mid.png`, `gold.png`, `roam.png`, `tank.png`, `fighter.png`,
+  `assassin.png`, `mage.png`, `marksman.png`, `support.png` — case-insensitive, optional
+  `-icon` suffix, PNG/WebP/JPG/SVG), (2) icons auto-discovered from the official hero
+  source (`Check heroes` walks real tag objects; no hard-coded field names; same SSRF,
+  size and image-hygiene rules), (3) bundled original SVG fallbacks in
+  `web/site/static/role-icons/` (sanitized; original pictograms, not game assets).
+- Icons are optimized as `icon` assets (128×128 max, WebP alpha, ≤12 KB; SVG kept
+  sanitized). **Note:** official game icons are Moonton's assets — using the official-site
+  importer or uploading a pack is the operator's responsibility for permissions and
+  attribution; the bundled pictograms are original fallbacks.
+- `/loading`: the role text under the player name is replaced by the lane icon (≥44 px,
+  centred on the dark plate with a team-coloured ring that passes the non-text 3:1
+  contrast check). Icon only by default; `loadingRoleLabel` (default OFF) adds a tiny
+  label. A custom role without an icon renders a neutral pill with the role text. The
+  icon follows the player's live role from the team page.
+- `/display`: optional 36 px lane icon beside the player name via `showLaneIcon` (default
+  OFF).
+
+### `/display` hero roles removed
+- Hero role tags are no longer rendered on picks (or bans) unless `showHeroRoles` is ON;
+  the default is OFF and existing profiles/settings migrate to OFF. The freed space goes
+  to larger player/hero names (autoFit) and the five pick rows fill the height evenly.
+  Quick-pick role chips in the admin are unaffected.
+
+### `/screen` and the countdown engine
+- Routes: `/screen` follows the live mode and switches without reloading; `/screen/starting`,
+  `/screen/break`, `/screen/next`, `/screen/ending` (also `/screen?mode=…&lock=1`) are
+  locked to that mode and ignore live mode changes.
+- Modes: `STARTING SOON`, `BE RIGHT BACK` / `INTERMISSION`, `UP NEXT`, `ENDING`.
+  1920×1080, opaque default with optional fade to transparent. Animated background (navy
+  base, gradient mesh, diagonal streaks, hex grid, particles; transforms/opacity only;
+  paused when hidden) or an optional image / WebM / MP4 background (≤50 MB, muted,
+  autoplay, loop, playsinline), overlay darkness slider and reduce-motion switch. Background
+  music (MP3/OGG/M4A ≤20 MB, magic-byte validated) is optional and **off by default**
+  with volume, loop, fade-in at start and fade-out over the last N seconds. For OBS
+  Browser Sources, right-click the source → **Control audio via OBS** so music is routed
+  through the OBS mixer.
+- Content: header (season logo + tournament/season text, stage, university logo), editable
+  per-mode headline in a chamfered plate with trim underline, editable "LIVE IN" label,
+  countdown in a chamfered glass panel (`Orbitron`/`Oxanium` 900 tabular digits ≥180 px,
+  `HH:MM:SS` when over an hour else `MM:SS`, unit labels, style `digits`, `digits-bar` or
+  `digits-ring`), per-tick pulse, last-60 s warning accent, last-10 s big centred
+  `10…1` overlay with ring (toggle default ON), Up Next card (team logos/names, VS, game
+  number, best-of, stage, start time; current Blue/Red or first upcoming schedule item;
+  team colours follow sides), optional schedule rail (≤6; time, A vs B, stage, status
+  upcoming/live/done; next highlighted, done dimmed), optional casters strip (existing
+  casters with photos), sponsor strip (existing sponsor logos, cross-fade or side-by-side),
+  socials (≤5, icon + handle), scrolling ticker (transform only, adjustable speed,
+  ≥24 px). ENDING adds a MATCH RESULT block (both teams, final series score as pips and/or
+  numerals in the existing score style, winner highlighted with trim glow and the `WINNER`
+  tag inline beside the winning score number),
+  NEXT MATCH info (first upcoming schedule or free text), thank-you message, optional slow
+  credits. Blocks are toggleable per mode; no controls or status ever appear on stream.
+  Mode transitions play a 600 ms wipe/slide in two team colours with a content cross-fade.
+- Countdown engine: pure package `internal/screen` with `Countdown{Status idle|running|paused|done,
+  Kind duration|target, DurationMs, EndsAtMs, RemainingMs, Label, OnZero}` and
+  `OnZero{Text, HoldSec, After hold|fadeOut|none, Sound, ObsScene}`. Set by duration
+  (`HH:MM:SS` up to 99:59:59) or target clock time (`HH:MM`, optional date, timezone
+  default `TZ` / `Asia/Bangkok`; a passed time rolls to the next day with a clear
+  message). Quick +1/+5/+10 min, −1 min, Start, Pause, Resume, Reset, Skip to zero; clamps
+  `[0, 99:59:59]`; extending a running countdown keeps it running; saved presets
+  (name, duration/target, mode, label) start in one click with optional mode switch; per
+  mode defaults in settings. At zero the on-zero text shows for `HoldSec` seconds, the
+  sound plays once, then hold / fadeOut (800 ms whole page to transparent) / none. The
+  countdown state is persisted in `state.json` (single source of truth; engine rebuilt per
+  action/tick): after a restart a running future countdown continues, an expired one is
+  `done`, a paused one keeps its remaining time. Clients never receive ticking time
+  values — they compute from `endsAtMs` + clock offset.
+- API error codes: `INVALID_TIME`, `TIME_OUT_OF_RANGE`, `TOO_MANY_ITEMS`,
+  `MEDIA_NOT_FOUND`, `UNSUPPORTED_MEDIA` (plus the shared `BAD_REQUEST`/`NOT_FOUND`).
+- Admin → **Screens** has tabs: **Live** (4 mode buttons, countdown controls, preset
+  list, scaled live preview of `/screen`), **Content** (per-mode headline/sub-text, block
+  toggles, countdown style, Up Next source teams|schedule, "LIVE IN" label, on-zero text /
+  hold / action / sound / OBS scene), **Schedule** (add/edit/reorder/delete ≤6, time or
+  free text + optional sortable value, teams + optional Media Library logos, stage,
+  status, paste-from-CSV helper), **Ticker & Socials** (message list reorder; social icon
+  dropdown), **Background & Music** (image/video from the Media Library, overlay
+  darkness, reduce motion, music upload/volume/loop/fades). `/control` has a quick
+  **Screen & countdown** card with the four mode buttons, duration preset, start/pause/
+  resume/reset/skip and ±min. All admin-token protected.
+- **OBS WebSocket (optional Phase 4)** is intentionally not implemented in this build:
+  `onZeroObsScene` and the config fields are stored/passed through, but no WebSocket
+  client connects to OBS; scene switching on countdown finish or mode buttons is left to
+  OBS hotkeys/websocket plugins. Nothing fails when the fields are empty.
+- Migrations: the new settings (`showHeroRoles` false, `showLaneIcon` false,
+  `loadingRoleLabel` false, `loadingLayout: split`, rendition sizes), hero `crops` fan-out
+  and the `/screen` defaults are added idempotently; Admin → *What changed* lists the
+  seventh-follow-up notes. Heroes flagged `LOW-RES` can be re-rendered with **Fetch
+  portraits**; icon-only heroes can be queued from the same panel.
+
+### Manual acceptance checklist — seventh follow-up
+
+Run `go vet ./... && go test ./... -count=1`, then start the server against a copy of an
+existing `data/` folder to exercise the migration.
+
+1. **Sharpness / no upscaling**
+   - [ ] Open `/loading` and `/display`: every hero art slot uses a portrait (`/assets/…`
+     portrait or `/r/<hash>/<usage>.webp`), never the circular avatar. In DevTools →
+     Elements, computed styles on large art contain no `filter: blur`, no
+     `backdrop-filter`, no `transform: scale(>1)` and no `will-change: transform`;
+     `image-rendering` is `auto`.
+   - [ ] Network: `/r/…/loading.webp` loads at the rendition size (e.g. 344×940, or
+     smaller if the source is small); rendered CSS size × DPR ≤ rendition size (ratio
+     ≥ 1.0; ≥ 1.5 preferred). Pixel ratio: `naturalWidth / clientWidth ≥ 1` at DPR 1.
+   - [ ] Admin → hero card shows the stored resolution; a hero with short side < 600 px is
+     flagged `LOW-RES`; **Re-fetch portrait** replaces it and the flag clears. Hero file
+     ≤ 220 KB and long side ≤ 1280 px.
+   - [ ] Set different crops for loading/pick/ban in the hero dialog (three previews,
+     zoom, **Face focus**); confirm each usage’s `/r/…/<usage>.webp` changes after a
+     hard reload while the URL hash+query changes and old responses stay immutable.
+2. **`/loading` layouts**
+   - [ ] Goldens for **Split** (default), **Overlay** and **Tall** at 1920×1080 with normal
+     names, a 24+ char Latin name, a Burmese name and a mixed Thai/Burmese/Latin name:
+     no clipping, Myanmar line-height ≥ 1.5, names autoFit down to 16 px, player cutout
+     overlaps hero zone by ≤ 60 px with soft top fade, lane icon ≥ 44 px on the plate with
+     team ring (non-text contrast ≥ 3:1), 10 cards, 8 px gaps, 40 px centre gap, 48 px side
+     margins in Split.
+   - [ ] Options fit `cover`/`contain-top`, hero zone %, player photo `overlay|below|off`,
+     gap, margins, name size and role label save and survive reload; header, `AWAITING
+     PICK`, swap animation and contrast presets still pass.
+   - [ ] Preflight panel lists each card with rendition/source size and ratio, ✓ or
+     `LOW-RES ⚠`; **Fix** opens the hero to re-fetch/upload. A custom role without an icon
+     shows the neutral pill with its text; `loadingRoleLabel` OFF shows icon only, ON adds
+     the tiny label. Changing a player's role on the team page updates the loading icon
+     live over SSE. Hero roles (Tank/Mage/…) show only in admin selects.
+3. **Role icons**
+   - [ ] Admin → Branding → Role icons shows 11 roles; before uploading, all are
+     `bundled` SVGs. Upload a ZIP with `exp.png`, `jungle.png`, `mid.png`, `gold.png`,
+     `roam.png` (+ hero roles) → they become `uploaded`, unknown files are listed as
+     skipped, invalid images leave the fallback, a malicious SVG is rejected and does not
+     replace the bundled icon. Uploaded icons are ≤ 12 KB WebP (or sanitized SVG).
+   - [ ] Run **Check heroes** against the official source: discovered icons show as
+     `imported`; an operator upload for the same role still wins, and clearing the upload
+     falls back to imported, then bundled. README note about Moonton asset permissions
+     acknowledged.
+4. **`/display` roles and lane icon**
+   - [ ] Default settings: for a hero with two roles (e.g. Tank/Fighter or Mage/Assassin)
+     the pick DOM contains no role-tag elements at all; player name and hero name are
+     larger and five pick rows fill the height evenly.
+   - [ ] Turn `showHeroRoles` ON → role tags appear; OFF → gone again. Existing profile
+     with roles on migrates to OFF after upgrade.
+   - [ ] `showLaneIcon` OFF by default; ON shows a 36 px lane icon beside each player name
+     (custom role → no icon). Admin quick-pick role chips still filter as before.
+5. **`/screen` — all four modes at 1920×1080**
+   - [ ] STARTING SOON, BE RIGHT BACK, UP NEXT and ENDING each render cleanly with
+     stress content: 40-char tournament name, Burmese and Thai team names, 6 schedule
+     items, 5 casters, 6 sponsors, 5 socials, a long ticker. No overflow, clipping,
+     controls or status are visible; all five trim/contrast presets keep text ≥ 4.5:1
+     and large text ≥ 3:1; countdown digits are tabular (no width jitter) and ≥ 180 px.
+   - [ ] `/screen` follows mode buttons live without reload; `/screen/break` stays on
+     BE RIGHT BACK when the admin switches to ENDING (and `?lock=1`); when the live mode
+     later returns to `break` the locked page resumes updating.
+   - [ ] Up Next card uses teams or schedule source as configured; team colours follow
+     sides after Swap Sides; schedule rail highlights next, dims done, caps at 6.
+   - [ ] ENDING shows MATCH RESULT for both teams with final series score (pips/numerals
+     in the existing style), winner highlighted with trim glow and `WINNER` placed inline
+     beside the winning score number (not above the card), NEXT MATCH
+     (first upcoming schedule or free text), thank-you message and optional slow credits.
+   - [ ] Toggle every block per mode in Admin → Screens → Content; changes reach the
+     screen over SSE. Ticker scrolls using transform only at the configured speed (≥24 px);
+     sponsors cross-fade or sit side-by-side; socials show the chosen icon glyph.
+6. **Countdown behaviour**
+   - [ ] Set 00:02:00 and Start on two browser windows: digits agree within ±1 s, the
+     last-60 s warning accent turns on, the big centred `10…1` overlay with ring appears
+     exactly once and clears, and at zero the on-zero text appears once, the sound plays
+     once, then hold/fadeOut (800 ms to transparent)/none per setting.
+   - [ ] Reload a screen after zero: it renders the post-zero state immediately with no
+     intro replay. Reload while running: it resumes seamlessly. Paused freezes silently
+     (no indicator) unless "show pause indicator on stream" is enabled.
+   - [ ] Pause → remaining stays frozen; Resume continues from the frozen value; +1/+5/+10
+     and −1 min clamp at 00:00:00 and 99:59:59; extending while running keeps running.
+     Target time: enter HH:MM in `Asia/Bangkok`; a passed time rolls to tomorrow with a
+     clear message; invalid input returns `INVALID_TIME`, > 99:59:59 target returns
+     `TIME_OUT_OF_RANGE`. Skip goes straight to done.
+   - [ ] Save a preset (duration, mode, label) and click Start: mode switches and the
+     countdown starts in one click. Restart the server mid-run: a future running countdown
+     continues, an expired one is done, a paused one keeps its remaining time.
+7. **Background, music, transitions, OBS**
+   - [ ] Upload an image and a short WebM/MP4 (≤50 MB) and MP3 (≤20 MB) in Background &
+     Music; bad bytes are rejected (`UNSUPPORTED_MEDIA`), unknown media id returns
+     `MEDIA_NOT_FOUND`. Overlay darkness and reduce-motion visibly change the page; the
+     animated background pauses when the tab is hidden.
+   - [ ] Music is OFF by default; enabling it plays with fade-in and fades out over the
+     last N seconds before zero only when configured. In OBS, right-click the Browser
+     Source → **Control audio via OBS** and confirm it appears in the mixer.
+   - [ ] Switch modes while watching: 600 ms wipe/slide in two team colours with content
+     cross-fade, transform/opacity only (no layout-triggering animations in Performance
+     traces); 60 fps target. Kill the server/SSE: the last good payload stays on screen;
+     reconnect recovers without blanking. All text is escaped (try `<b>` and `&` in
+     tournament/team/ticker strings).
+   - [ ] `/control` → Screen & countdown: four mode buttons, duration Set & start,
+     Start/Pause/Resume/Reset/Skip, ±min and preset buttons all update `/screen` live.
+   - [ ] Optional OBS WebSocket scene switching is not implemented; nothing in the UI
+     errors when the per-mode OBS scene names are empty.
+
+---
+
+## Manual acceptance checklist — Fandom-only portraits, one image per hero, preview resizing
+
+1. **Fandom-only, single pure portrait**
+   - [ ] Admin → Hero Pool → **Fetch missing portraits** (or **Fetch all** / **Re-fetch
+     portrait**): DevTools → Network shows only `mobile-legends.fandom.com/api.php`
+     `prop=pageimages&piprop=original|name` queries for portraits, followed by one
+     `static.wikia.nocookie.net/.../HeroNNN-portrait.png` download per fetched hero (or,
+     only when the CDN blocks direct downloads with Cloudflare, the same URL through
+     `images.weserv.nl`). No `api.gms.moontontech.com`, `mobilelegends.com`, official
+     CDN or `generator=search` request is made. A 240×390 canonical file is accepted
+     (not rejected as a small icon).
+   - [ ] A hero whose wiki page has only the `Hero000-portrait.png` placeholder (e.g. a
+     newly released hero without a portrait file) stays *icon only* with a warning; no
+     second candidate is probed. If the single downloaded file is not portrait art (e.g.
+     an icon), exactly one image request is made and the hero stays missing.
+   - [ ] Sync Heroes with **Fetch images** on either metadata source (Official or Fandom)
+     stores local portraits from Fandom only; an official `smallmap`/`splash` URL is
+     never downloaded. CLI `import-heroes --portraits-only` behaves the same.
+2. **Preview editing before saving**
+   - [ ] In the hero editor, drag the large portrait preview: Crop X/Y sliders and the
+     Loading/Pick/Ban preview cards update live; the **Resize & crop preview** readout
+     shows source dimensions and the fitted stored size (long side ≤ 1280 px, never
+     upscaled), with `LOW-RES` when the short side is under 600 px.
+   - [ ] Change **Crop usage**, move X/Y/Zoom, click a preview card, use **Face focus**
+     and **Reset crop**: each usage keeps its own crop and the previews update before
+     saving. Upload a new image or paste an image URL — the same preview editor works
+     before the server stores the resized WebP and regenerates `/r/…` renditions.
+   - [ ] On `/screen/ending` (or live ENDING), the `WINNER` tag sits inline immediately
+     beside the winning score number, vertically centred in the result card, and stays
+     legible with long team names and 2-digit scores.
 
 ---
 
@@ -812,8 +1176,8 @@ tournament line:
   overwrite option is set. `portraitKind` shows `art`, `icon-fallback` or `manual`.
 - [ ] CLI: `mlbb-draft import-heroes --portraits-only --dry-run` lists what would be
   fetched without writing; `--portraits-only --force` refetches icon-fallback entries and
-  leaves manual portraits alone. Check the resulting portrait files are ≤640 px wide WebP
-  (≤90 KB, cutout ≤130 KB) and avatars are square icons or 256×256 face crops.
+  leaves manual portraits alone. Check the resulting portrait files are ≤1280 px long
+  side WebP stores and avatars are square icons or 256×256 face crops.
 
 ### 7. Manual OBS acceptance
 - [ ] Scene with game capture + `/frame` Browser Source (1920×1080, transparent

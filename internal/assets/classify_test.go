@@ -90,6 +90,7 @@ func TestClassifyImageFixtures(t *testing.T) {
 		{"portrait 640x360 wide art", opaqueSquare(640, 360, color.NRGBA{R: 80, G: 90, B: 100, A: 255}), ClassPortraitArt},
 		{"portrait 400x400 square art", opaqueSquare(400, 400, color.NRGBA{R: 80, G: 90, B: 100, A: 255}), ClassPortraitArt},
 		{"portrait 300x600 tall art", opaqueSquare(300, 600, color.NRGBA{R: 80, G: 90, B: 100, A: 255}), ClassPortraitArt},
+		{"canonical Fandom portrait 240x390", opaqueSquare(240, 390, color.NRGBA{R: 80, G: 90, B: 100, A: 255}), ClassPortraitArt},
 		{"transparent cutout 300x600 art", circleIcon(10, 20, 30), ClassCircleIcon},
 		{"small 8x8 icon", opaqueSquare(8, 8, color.NRGBA{R: 1, G: 2, B: 3, A: 255}), ClassSquareIcon},
 		{"500x300 non-square short < 400 long < 600 rejects art", opaqueSquare(500, 300, color.NRGBA{R: 80, G: 90, B: 100, A: 255}), ClassSquareIcon},

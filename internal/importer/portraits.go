@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"mlbb-draft/internal/assets"
 	"mlbb-draft/internal/draft"
@@ -31,14 +30,13 @@ type PortraitFetchOptions struct {
 	// fields.
 	OverwriteEdits bool
 	DryRun         bool
-	// OfficialURL/FandomURL override source endpoints (tests / env).
-	OfficialURL string
-	FandomURL   string
+	// FandomURL overrides the wiki endpoint (tests / env).
+	FandomURL string
 	// Client is the hygiene download client (default netfetch with defaults).
 	Client *netfetch.Client
 	// AllowPlainHTTP lets tests hit a loopback http server.
 	AllowPlainHTTP bool
-	// HTTPDo overrides source-list requests (tests injection).
+	// HTTPDo overrides wiki API requests (tests injection).
 	HTTPDo func(ctx context.Context, method, rawURL string, body []byte) ([]byte, error)
 	// Concurrency caps parallel hero fetches (default 4).
 	Concurrency int
@@ -63,20 +61,19 @@ func (s *PortraitFetchSummary) warnf(format string, args ...any) {
 	}
 }
 
-// FetchPortraits fills portrait art for catalog heroes through the fallback
-// chain: existing/official ranked art fields -> other official image fields ->
-// Fandom wiki images, accepting only images classified as portrait-art. Manual
-// portraits and hand-edited portrait fields are never overwritten unless
-// OverwriteEdits is set.
+// FetchPortraits fills portrait art for catalog heroes from the MLBB Fandom
+// wiki only. Each hero has exactly one image source: the canonical
+// HeroNNN-portrait.png page image (pure default-skin hero art). There is no
+// official CDN lookup, no generic wiki file search and no second candidate:
+// if that single portrait is missing or rejected by the image classifier, the
+// hero stays missing. Manual portraits and hand-edited portrait fields are
+// never overwritten unless OverwriteEdits is set.
 func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFetchSummary, error) {
 	if opts.DataDir == "" {
 		opts.DataDir = "./data"
 	}
-	if opts.OfficialURL == "" {
-		opts.OfficialURL = OfficialHeroAPIURL
-	}
 	if opts.FandomURL == "" {
-		opts.FandomURL = "https://mobile-legends.fandom.com"
+		opts.FandomURL = herosource.DefaultFandomBaseURL
 	}
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 4
@@ -88,7 +85,6 @@ func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFe
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
 
 	var catalog []draft.Hero
 	var st *store.Store
@@ -123,67 +119,36 @@ func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFe
 		storeAssets = assets.New(st.AssetsDir(), 0).WithDownloader(opts.Client)
 	}
 
-	// Lazy source lists shared by all workers.
-	var officialOnce, fandomOnce sync.Once
-	var officialList, fandomList []herosource.RemoteHero
-	loadOfficial := func() []herosource.RemoteHero {
-		officialOnce.Do(func() {
-			list, ferr := fetchOfficialList(ctx, client, opts)
-			if ferr != nil {
-				sum.warnf("official hero list unavailable: %v", ferr)
-				return
-			}
-			officialList = list
-		})
-		return officialList
+	get := func(cctx context.Context, rawURL string) ([]byte, error) {
+		if opts.HTTPDo != nil {
+			return opts.HTTPDo(cctx, http.MethodGet, rawURL, nil)
+		}
+		resp, derr := doNetfetch(cctx, opts, rawURL)
+		if derr != nil {
+			return nil, derr
+		}
+		return resp.Body, nil
 	}
-	loadFandom := func() []herosource.RemoteHero {
-		fandomOnce.Do(func() {
-			get := func(cctx context.Context, rawURL string) ([]byte, error) {
-				if opts.HTTPDo != nil {
-					return opts.HTTPDo(cctx, http.MethodGet, rawURL, nil)
-				}
-				resp, derr := doNetfetch(cctx, opts, rawURL)
-				if derr != nil {
-					return nil, derr
-				}
-				return resp.Body, nil
-			}
-			src := herosource.NewFandom(herosource.Options{BaseURL: opts.FandomURL}, get)
-			list, ferr := src.List(ctx)
-			if ferr != nil {
-				sum.warnf("fandom hero list unavailable: %v", ferr)
-				return
-			}
-			fandomList = list
-		})
-		return fandomList
-	}
-	var fandomCandMu sync.Mutex
-	fandomCandCache := map[string][]string{}
-	loadFandomCandidates := func(name string) []string {
+
+	// One wiki page-image lookup per hero name, cached for the run.
+	var fandomMu sync.Mutex
+	fandomCache := map[string]string{}
+	loadFandomPortrait := func(name string) string {
 		key := strings.ToLower(strings.TrimSpace(name))
-		fandomCandMu.Lock()
-		if c, ok := fandomCandCache[key]; ok {
-			fandomCandMu.Unlock()
-			return c
+		if key == "" {
+			return ""
 		}
-		fandomCandMu.Unlock()
-		get := func(cctx context.Context, rawURL string) ([]byte, error) {
-			if opts.HTTPDo != nil {
-				return opts.HTTPDo(cctx, http.MethodGet, rawURL, nil)
-			}
-			resp, derr := doNetfetch(cctx, opts, rawURL)
-			if derr != nil {
-				return nil, derr
-			}
-			return resp.Body, nil
+		fandomMu.Lock()
+		if u, ok := fandomCache[key]; ok {
+			fandomMu.Unlock()
+			return u
 		}
-		c := herosource.FandomPortraitCandidates(ctx, opts.FandomURL, name, get)
-		fandomCandMu.Lock()
-		fandomCandCache[key] = c
-		fandomCandMu.Unlock()
-		return c
+		fandomMu.Unlock()
+		u, _ := herosource.FandomPortrait(ctx, opts.FandomURL, name, get)
+		fandomMu.Lock()
+		fandomCache[key] = u
+		fandomMu.Unlock()
+		return u
 	}
 
 	type work struct {
@@ -241,69 +206,35 @@ func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFe
 			return
 		}
 
-		var candidates []string
-		seen := map[string]bool{}
-		add := func(u string) {
-			u = herosource.NormalizeImageURL(strings.TrimSpace(u))
-			if u == "" || seen[u] {
-				return
-			}
-			seen[u] = true
-			candidates = append(candidates, u)
-		}
-		if strings.HasPrefix(h.Portrait, "http://") || strings.HasPrefix(h.Portrait, "https://") {
-			add(h.Portrait)
-		}
-		for _, r := range loadOfficial() {
-			if !strings.EqualFold(strings.TrimSpace(r.Name), strings.TrimSpace(h.Name)) {
-				continue
-			}
-			for _, u := range r.PortraitCandidates {
-				add(u)
-			}
-			add(r.PortraitURL)
-			break
-		}
-		for _, u := range loadFandomCandidates(h.Name) {
-			add(u)
-		}
-		for _, r := range loadFandom() {
-			if !strings.EqualFold(strings.TrimSpace(r.Name), strings.TrimSpace(h.Name)) {
-				continue
-			}
-			add(r.PortraitURL)
-			if r.AvatarURL != r.PortraitURL {
-				add(r.AvatarURL)
-			}
-			break
-		}
-
+		rawURL := loadFandomPortrait(h.Name)
 		if opts.DryRun {
 			mu.Lock()
-			if len(candidates) > 0 {
+			if rawURL != "" {
 				sum.Fetched++
 				sum.Changed++
-				sum.warnf("dry run: portrait for %s would be fetched", h.Name)
+				sum.warnf("dry run: Fandom portrait for %s would be fetched", h.Name)
 			} else {
 				sum.Failed++
-				sum.warnf("dry run: no portrait source found for %s", h.Name)
+				if h.Portrait == "" {
+					sum.Missing++
+				}
+				sum.warnf("dry run: no canonical Fandom portrait for %s", h.Name)
 			}
 			mu.Unlock()
 			return
 		}
 
 		var chosen []byte
-		for _, rawURL := range candidates {
-			resp, derr := doNetfetch(ctx, opts, rawURL)
+		rejectReason := "no canonical Fandom portrait (HeroNNN-portrait.png) found"
+		if rawURL != "" {
+			body, derr := assets.DownloadImageWithClient(ctx, opts.Client, rawURL, 0, opts.AllowPlainHTTP || opts.Client.NeedsPrivateBypass())
 			if derr != nil {
-				continue
+				rejectReason = "Fandom portrait download failed: " + derr.Error()
+			} else if class, cerr := assets.ClassifyImage(body); cerr != nil || class != assets.ClassPortraitArt {
+				rejectReason = "Fandom portrait is not pure hero art"
+			} else {
+				chosen = body
 			}
-			class, cerr := assets.ClassifyImage(resp.Body)
-			if cerr != nil || class != assets.ClassPortraitArt {
-				continue
-			}
-			chosen = resp.Body
-			break
 		}
 		if chosen == nil {
 			mu.Lock()
@@ -321,7 +252,7 @@ func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFe
 				}
 				updateCatalog(w.idx, h, true)
 			}
-			sum.warnf("hero %s: no portrait art found", h.Name)
+			sum.warnf("hero %s: %s", h.Name, rejectReason)
 			return
 		}
 
@@ -360,7 +291,7 @@ func FetchPortraits(ctx context.Context, opts PortraitFetchOptions) (*PortraitFe
 		mu.Lock()
 		sum.Fetched++
 		mu.Unlock()
-		logf("fetched portrait for %s", h.Name)
+		logf("fetched Fandom portrait for %s", h.Name)
 	}
 
 	wg.Add(opts.Concurrency)
@@ -396,37 +327,3 @@ func doNetfetch(ctx context.Context, opts PortraitFetchOptions, rawURL string) (
 	}
 	return opts.Client.Do(ctx, netfetch.Request{Method: http.MethodGet, URL: rawURL})
 }
-
-func fetchOfficialList(ctx context.Context, client *http.Client, opts PortraitFetchOptions) ([]herosource.RemoteHero, error) {
-	if opts.HTTPDo != nil {
-		body, err := opts.HTTPDo(ctx, http.MethodPost, opts.OfficialURL, []byte(OfficialListBodyForPortraits))
-		if err != nil {
-			return nil, err
-		}
-		return herosource.ParseOfficial(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, opts.OfficialURL, strings.NewReader(OfficialListBodyForPortraits))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("x-lang", "en")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	body, err := readLimited(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	return herosource.ParseOfficial(body)
-}
-
-// OfficialListBodyForPortraits requests the full hero.data object so any
-// art field the live API exposes is available to RankImageFields.
-const OfficialListBodyForPortraits = herosource.OfficialListBody

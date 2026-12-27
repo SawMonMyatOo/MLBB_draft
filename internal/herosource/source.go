@@ -115,6 +115,9 @@ var ErrNotFound = errors.New("remote hero not found")
 type Official struct {
 	opts Options
 	post func(ctx context.Context, url string, body []byte) ([]byte, error)
+	// lastRaw keeps the most recent list response so role/lane icon URLs can
+	// be discovered from the real payload without a second request.
+	lastRaw []byte
 }
 
 // NewOfficial builds the official adapter. post is normally the hygiene HTTP
@@ -163,7 +166,93 @@ func (o *Official) List(ctx context.Context) ([]RemoteHero, error) {
 	if err != nil {
 		return nil, fmt.Errorf("official hero list: %w", err)
 	}
+	o.lastRaw = append([]byte(nil), body...)
 	return ParseOfficial(body)
+}
+
+// RoleIconCandidates returns every role/lane icon URL discovered in the last
+// list response, keyed by canonical role or lane name. Discovery walks the
+// actual tag objects instead of hard-coding a field name.
+func (o *Official) RoleIconCandidates() map[string]string {
+	return ParseOfficialRoleIcons(o.lastRaw)
+}
+
+// ParseOfficialRoleIcons discovers role and lane icon URLs from an official
+// GMS response. Any tag object whose string values name a known role/lane
+// and that also carries an image-looking URL contributes that URL. The first
+// URL found for a role wins.
+func ParseOfficialRoleIcons(raw []byte) map[string]string {
+	out := map[string]string{}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return out
+	}
+	var root any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return out
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case []any:
+			for _, it := range t {
+				walk(it)
+			}
+		case map[string]any:
+			// A tag object carries its title under "data" (possibly nested)
+			// or "caption"; image URLs may live in the same object.
+			var titles, images []string
+			for k, val := range t {
+				switch vv := val.(type) {
+				case string:
+					lk := strings.ToLower(k)
+					if lk == "caption" || lk == "title" || lk == "name" || lk == "text" {
+						titles = append(titles, vv)
+					}
+					if looksLikeImageValue(strings.TrimSpace(vv)) {
+						images = append(images, normalizeImageURL(strings.TrimSpace(vv)))
+					}
+				case map[string]any:
+					if strings.EqualFold(k, "data") {
+						for dk, dv := range vv {
+							if ds, ok := dv.(string); ok {
+								if looksLikeImageValue(strings.TrimSpace(ds)) {
+									images = append(images, normalizeImageURL(strings.TrimSpace(ds)))
+								} else {
+									titles = append(titles, ds)
+									_ = dk
+								}
+							}
+						}
+					}
+				}
+			}
+			for _, title := range titles {
+				key := ""
+				if r := CanonicalRole(title); r != "" {
+					key = r
+				} else if l := CanonicalLane(title); l != "" {
+					key = l
+				}
+				if key == "" {
+					continue
+				}
+				if _, ok := out[key]; ok {
+					continue
+				}
+				for _, img := range images {
+					if img != "" {
+						out[key] = img
+						break
+					}
+				}
+			}
+			for _, val := range t {
+				walk(val)
+			}
+		}
+	}
+	walk(root)
+	return out
 }
 
 // Detail fetches one hero from the list response (the public list carries

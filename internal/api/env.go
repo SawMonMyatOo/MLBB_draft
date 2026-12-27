@@ -53,6 +53,23 @@ func SourceFor(cfg HeroSourceConfig, kind herosource.SourceKind, httpDo func(ctx
 	}
 }
 
+// EnrichDiffWithFandomImages replaces remote hero image URLs in a diff with
+// Fandom-only URLs before an import downloads them. Hero metadata still comes
+// from whichever source was selected; images always come from the wiki.
+func EnrichDiffWithFandomImages(ctx context.Context, cfg HeroSourceConfig, diff *herosource.Diff) []string {
+	return herosource.EnrichDiffWithFandomImages(ctx, cfg.FandomBaseURL, diff, func(cctx context.Context, rawURL string) ([]byte, error) {
+		return assetsSharedHTTP(cctx, http.MethodGet, rawURL, nil, http.Header{})
+	})
+}
+
+// EnrichDiffWithFandomImagesOnly is the selected-rows variant used by the
+// admin import endpoint.
+func EnrichDiffWithFandomImagesOnly(ctx context.Context, cfg HeroSourceConfig, diff *herosource.Diff, only map[string]bool) []string {
+	return herosource.EnrichDiffWithFandomImagesOnly(ctx, cfg.FandomBaseURL, diff, only, func(cctx context.Context, rawURL string) ([]byte, error) {
+		return assetsSharedHTTP(cctx, http.MethodGet, rawURL, nil, http.Header{})
+	})
+}
+
 // OptimizeDataDir recompresses the assets of a data directory offline (the
 // `mlbb-draft optimize` command). It never talks to a running server.
 func OptimizeDataDir(ctx context.Context, dataDir string, dryRun bool, logf func(string, ...any)) (OptimizeResult, error) {

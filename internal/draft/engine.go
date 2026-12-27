@@ -83,6 +83,9 @@ func normalizeState(st State) State {
 		st.Draft.Status = StatusIdle
 	}
 	migrateTournament(&st.Tournament)
+	if st.Screen == nil {
+		st.Screen = &Screen{Mode: "", Content: map[string]ScreenContent{}}
+	}
 	ex := ExpandTurns(st.Sequence)
 	if st.Draft.Status == StatusIdle {
 		st.Draft.Step = -1
@@ -102,13 +105,19 @@ func DefaultSettings() Settings {
 	return Settings{
 		BanTimer: 30, PickTimer: 30, SwapTimer: 30, PrepTimer: 15, OvertimeTimer: 30,
 		AutoAdvance: true, SoundAlerts: true, WarnAt10: true, CritAt5: true,
-		OnTimeout: "skip", ShowPlayerNames: true, ShowHeroRoles: true,
+		OnTimeout: "skip", ShowPlayerNames: true,
 		ShowTeamLogos: true, ShowScores: true, ShowHexBg: true,
 		ShowDraftOrder: false, HeroSortOrder: "id",
 		ShowTimer: true, ShowActionLabel: true, ShowTournamentBar: true,
 		ShowPauseIndicator: false,
 		ShowHeroBadge:      false, HeadsDefaultVisible: false, KeepLineupOrder: false,
 		ResetRoleChipAfterLock: false, AutoHideHeadsSec: 0, AutoShowHeadsOnGameChange: false,
+		// Seventh follow-up defaults: hero roles hidden on stream by default,
+		// lane icons off, Split loading layout, no role label on loading.
+		ShowHeroRoles:    false,
+		ShowLaneIcon:     false,
+		LoadingLayout:    "split",
+		LoadingRoleLabel: false,
 	}
 }
 
@@ -155,6 +164,36 @@ func (e *Engine) ReplaceLineups(ls []Lineup) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.st.Lineups = append([]Lineup(nil), ls...)
+	e.bumpLocked()
+}
+
+// ScreenState returns a deep copy of the persisted /screen state. A legacy
+// state without one yields an empty screen (defaults applied by the caller).
+func (e *Engine) ScreenState() Screen {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.st.Screen == nil {
+		return Screen{Content: map[string]ScreenContent{}}
+	}
+	clone := e.st.Clone()
+	return *clone.Screen
+}
+
+// SetScreen installs the /screen state and bumps the revision so the state
+// SSE event carries the change. The caller commits/broadcasts the state.
+func (e *Engine) SetScreen(sc Screen) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cp := sc
+	cp.Content = make(map[string]ScreenContent, len(sc.Content))
+	for k, v := range sc.Content {
+		cp.Content[k] = v
+	}
+	cp.Presets = append([]CountdownPreset(nil), sc.Presets...)
+	cp.Schedule = append([]ScheduleItem(nil), sc.Schedule...)
+	cp.Ticker = append([]string(nil), sc.Ticker...)
+	cp.Socials = append([]SocialEntry(nil), sc.Socials...)
+	e.st.Screen = &cp
 	e.bumpLocked()
 }
 

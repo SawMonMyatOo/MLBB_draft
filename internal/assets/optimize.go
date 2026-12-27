@@ -31,7 +31,7 @@ type Kind string
 
 const (
 	KindHeroAvatar   Kind = "hero-avatar"   // 256x256, <= 25 KB
-	KindHeroPortrait Kind = "hero-portrait" // 640 px wide, <= 90 KB
+	KindHeroPortrait Kind = "hero-portrait" // <= 1280 px long side, <= 220 KB, WebP q85-90 (floor 75)
 	KindTeamLogo     Kind = "team-logo"     // 512 px long side, <= 40 KB, alpha kept
 	KindPlayerPhoto  Kind = "player-photo"  // 540x960, <= 130 KB, alpha kept
 	KindPlayerHead   Kind = "player-head"   // 256x256 head crop, <= 20 KB, WebP
@@ -42,6 +42,9 @@ const (
 	KindFrameArt    Kind = "frame-art"    // 1920x1080 full frame PNG: lossless WebP <= 500 KB, else PNG-8
 	KindCasterPhoto Kind = "caster-photo" // <= 512 px, <= 80 KB, alpha kept
 	KindSponsorLogo Kind = "sponsor-logo" // <= 512 px, <= 60 KB, alpha kept
+	// KindIcon is for role/lane icons (uploaded or imported): 128x128 max,
+	// WebP with alpha, <= 12 KB.
+	KindIcon Kind = "icon"
 )
 
 // Limit is one row of the output table.
@@ -64,7 +67,7 @@ type Limit struct {
 // Limits is the published size table.
 var Limits = map[Kind]Limit{
 	KindHeroAvatar:   {MaxW: 256, MaxH: 256, TargetBytes: 25 << 10},
-	KindHeroPortrait: {MaxW: 640, WidthOnly: true, TargetBytes: 90 << 10, AlphaTargetBytes: 130 << 10},
+	KindHeroPortrait: {MaxW: 1280, MaxH: 1280, TargetBytes: 220 << 10, AlphaTargetBytes: 220 << 10},
 	KindTeamLogo:     {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 40 << 10},
 	KindPlayerPhoto:  {MaxW: 540, MaxH: 960, KeepAlpha: true, TargetBytes: 130 << 10},
 	KindPlayerHead:   {MaxW: 256, MaxH: 256, TargetBytes: 20 << 10},
@@ -74,6 +77,7 @@ var Limits = map[Kind]Limit{
 	KindFrameArt:    {MaxW: 1920, MaxH: 1080, KeepAlpha: true, TargetBytes: 500 << 10},
 	KindCasterPhoto: {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 80 << 10},
 	KindSponsorLogo: {MaxW: 512, MaxH: 512, KeepAlpha: true, TargetBytes: 60 << 10},
+	KindIcon:        {MaxW: 128, MaxH: 128, KeepAlpha: true, TargetBytes: 12 << 10},
 }
 
 // Quality ladder: start at 80, step down by 5 to a floor of 60, then shrink
@@ -217,18 +221,20 @@ func encodeImage(base *image.RGBA, kind Kind, lim Limit, enc *encoder) Result {
 		return encodeFrameArt(resizeToLimit(base, lim), lim, enc)
 	case KindHeroPortrait:
 		resized := resizeToLimit(base, lim)
+		// Hero portraits use their own high-quality ladder: start at 90,
+		// step down by 5 to a floor of 75 (never below) before shrinking.
 		if !isOpaque(resized) {
 			target := lim.AlphaTargetBytes
 			if target <= 0 {
 				target = lim.TargetBytes
 			}
-			res, err := compress(resized, true, enc, target)
+			res, err := compressWithLadder(resized, true, enc, target, 90, 75, 5)
 			if err != nil {
 				return Result{}
 			}
 			return res
 		}
-		res, err := compress(resized, false, enc, lim.TargetBytes)
+		res, err := compressWithLadder(resized, false, enc, lim.TargetBytes, 90, 75, 5)
 		if err != nil {
 			return Result{}
 		}
@@ -377,7 +383,12 @@ type encodedResult struct {
 // compress runs the size ladder: quality 80, then 75…60, then shrink the
 // dimensions by 10% and start over.
 func compress(img *image.RGBA, alpha bool, enc *encoder, target int) (Result, error) {
-	quality := qualityStart
+	return compressWithLadder(img, alpha, enc, target, qualityStart, qualityFloor, qualityStep)
+}
+
+// compressWithLadder is compress with an explicit quality ladder.
+func compressWithLadder(img *image.RGBA, alpha bool, enc *encoder, target, startQuality, floorQuality, step int) (Result, error) {
+	quality := startQuality
 	dimScale := 1.0
 	var last Result
 	haveLast := false
@@ -409,11 +420,11 @@ func compress(img *image.RGBA, alpha bool, enc *encoder, target int) (Result, er
 		// Adaptive step: lower the quality by 5 down to the 60 floor, then
 		// shrink the dimensions by 10% and start over. The last attempt is
 		// kept so a very noisy image still returns its smallest encoding.
-		if quality-qualityStep >= qualityFloor {
-			quality -= qualityStep
+		if quality-step >= floorQuality {
+			quality -= step
 			continue
 		}
-		quality = qualityStart
+		quality = startQuality
 		dimScale *= shrinkStep
 		// The ladder ends when the image is too small to shrink further.
 		if cur.Bounds().Dx() <= 24 || cur.Bounds().Dy() <= 24 {

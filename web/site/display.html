@@ -104,8 +104,8 @@
       --fs-team-side: 18px;
       --fs-score: 72px;
       --fs-vs: 120px;
-      --fs-player: 36px;
-      --fs-hero: 24px;
+      --fs-player: 44px;
+      --fs-hero: 30px;
       --fs-role: 18px;
       --fs-empty-num: 64px;
       --fs-tour: 26px;
@@ -841,6 +841,41 @@
       text-overflow: ellipsis;
     }
 
+    .pick-player-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .red .pick-player-row {
+      flex-direction: row-reverse;
+    }
+
+    .pick-lane {
+      flex: 0 0 36px;
+      width: 36px;
+      height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pick-lane img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      image-rendering: auto;
+    }
+
+    .pick-player-row .pick-player {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+
     .pick-player.dim {
       color: rgba(242, 236, 223, .5);
       font-weight: 700;
@@ -1432,12 +1467,11 @@
   </div>
 
   <script src="/static/store.js"></script>
-<script>
-(function () {
+<script>(function () {
 'use strict';
 /* Broadcast overlay: only on-air information is rendered here. Operator
-   details (status, connection, turn/step counters, toasts, pause banners) have
-   no render code in this file at all. */
+details (status, connection, turn/step counters, toasts, pause banners) have
+no render code in this file at all. */
 var store = new DraftKit.Store();
 function $(id) { return document.getElementById(id); }
 var stage = $('stage');
@@ -1487,8 +1521,24 @@ img.addEventListener('error', function () { img.style.display = 'none'; });
 img.src = src;
 return img;
 }
-function roleClass(role) {
-return 'role-' + String(role || '').toLowerCase().replace(/[^a-z]/g, '');
+function roleClass(role) { return 'role-' + String(role || '').toLowerCase().replace(/[^a-z]/g, ''); }
+var roleIconMap = {};
+var roleIconSettingsStamp = null;
+function laneIconFor(role) {
+if (!role) return '';
+var key = String(role).trim().toLowerCase();
+if (roleIconMap[role]) return safeImg(roleIconMap[role]);
+for (var k in roleIconMap) if (String(k).toLowerCase() === key) return safeImg(roleIconMap[k]);
+return '';
+}
+function loadRoleIcons() {
+fetch('/api/role-icons', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+if (!d || !d.roles) return;
+var next = {};
+for (var i = 0; i < d.roles.length; i++) if (d.roles[i] && d.roles[i].key && d.roles[i].url) next[d.roles[i].key] = d.roles[i].url;
+roleIconMap = next;
+if (store.state) renderAll();
+}).catch(function () { });
 }
 function initials(name) {
 var parts = String(name || '').trim().split(/\s+/);
@@ -1733,7 +1783,10 @@ var players = team.players || [];
 var picks = (st.draft && st.draft.picks && st.draft.picks[side]) || [];
 var settings = st.settings || {};
 var showNames = settings.showPlayerNames !== false;
-var showRoles = settings.showHeroRoles !== false;
+// Hero roles on /display are opt-in: nothing role-related is rendered unless
+// the operator explicitly turns showHeroRoles ON.
+var showRoles = settings.showHeroRoles === true;
+var showLaneIcon = settings.showLaneIcon === true;
 var total = sideCounts(st, side).pick;
 for (var i = 0; i < total; i++) {
 var slot = findLock(picks, i + 1);
@@ -1780,12 +1833,23 @@ node.appendChild(imgWrap);
 var info = el('div', 'pick-info');
 var playerEl = null;
 var heroNameEl = null;
+function appendPlayerRow(label, dim) {
+var row = el('div', 'pick-player-row');
+var iconURL = (showLaneIcon && player) ? laneIconFor(player.role) : '';
+if (iconURL) {
+var lane = el('span', 'pick-lane');
+var limg = el('img');
+limg.alt = player.role || 'lane'; limg.decoding = 'async'; limg.src = iconURL;
+limg.addEventListener('error', function () { limg.style.display = 'none'; });
+lane.appendChild(limg); row.appendChild(lane);
+}
+playerEl = el('div', 'pick-player' + (dim ? ' dim' : ''), label);
+row.appendChild(playerEl); info.appendChild(row);
+}
 if (showNames && player) {
-playerEl = el('div', 'pick-player', player.name || ('PLAYER ' + (slot.playerIndex + 1)));
-info.appendChild(playerEl);
+appendPlayerRow(player.name || ('PLAYER ' + (slot.playerIndex + 1)), false);
 } else if (showNames && !skipped && hero) {
-playerEl = el('div', 'pick-player dim', 'PICK ' + (i + 1));
-info.appendChild(playerEl);
+appendPlayerRow('PICK ' + (i + 1), true);
 }
 if (hero) {
 heroNameEl = el('div', 'pick-hero-name', hero.name || '');
@@ -2043,7 +2107,15 @@ root.style.removeProperty('--gold-light');
 }
 store.on('frame', applyFrameTrim);
 fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyFrameTrim).catch(function () { });
-store.on('update', function () { if (store.state) renderAll(); });
+store.on('update', function () {
+if (!store.state) return;
+var stamp = (store.state.settings && store.state.settings.roleIcons) || '';
+if (stamp !== roleIconSettingsStamp) {
+roleIconSettingsStamp = stamp;
+loadRoleIcons();
+}
+renderAll();
+});
 store.on('snapshot', function () {
 if (!store.state) return;
 preloadAll(store.state);
@@ -2063,9 +2135,9 @@ if (store.state) renderAll();
 }
 refitAfterFonts();
 window.setInterval(updateClock, 100);
+loadRoleIcons();
 store.start();
-})();
-</script>
+})();</script>
 </body>
 
 </html>

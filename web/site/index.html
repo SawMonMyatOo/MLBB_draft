@@ -33,6 +33,7 @@
       <a class="top-link" href="/frame" target="_blank" rel="noopener">Frame ↗</a>
       <a class="top-link" href="/display" target="_blank" rel="noopener">Display ↗</a>
       <a class="top-link" href="/loading" target="_blank" rel="noopener">Loading ↗</a>
+      <a class="top-link" href="/screen" target="_blank" rel="noopener">Screen ↗</a>
       <button class="top-link as-btn" id="btnLogout" type="button">Log out</button>
     </div>
   </header>
@@ -61,6 +62,7 @@
         <a class="side-item" href="#tournament" data-section="tournament">Tournament Info</a>
         <a class="side-item" href="#display" data-section="display">Display Settings</a>
         <a class="side-item" href="#frame" data-section="frame">Broadcast Frame</a>
+        <a class="side-item" href="#screens" data-section="screens">Screens</a>
         <a class="side-item" href="#data" data-section="data">Data &amp; Backup</a>
       </nav>
       <div class="side-foot">
@@ -498,9 +500,11 @@
             <div class="card-title">Portraits</div>
             <span class="muted small" id="portraitSummary">—</span>
           </div>
-          <p class="hint" id="portraitNotice">Portraits are full hero art used in pick/ban slots, loading cards and the
-            confirm dialog. Small icons stay on quick-pick tiles. Heroes without art show an “icon only” marker and
-            fall back to their avatar on air.</p>
+          <p class="hint" id="portraitNotice">Portraits are fetched only from the MLBB Fandom wiki: one canonical
+            HeroNNN-portrait.png of pure hero art per hero (no official CDN, skin splash art or merged screenshots).
+            They are used in pick/ban slots, loading cards and the confirm dialog; small icons stay on quick-pick
+            tiles. Heroes without a portrait show an “icon only” marker and fall back to their avatar on air. Edit
+            the resizing crop with live previews in the hero editor before saving.</p>
           <div class="filter-bar portrait-actions">
             <button class="btn btn-gold btn-sm" id="btnPortraitFetchMissing" type="button">Fetch missing portraits</button>
             <button class="btn btn-ghost btn-sm" id="btnPortraitFetchAll" type="button">Fetch all</button>
@@ -684,6 +688,14 @@
           </div>
           <div class="toggle-row">
             <div>
+              <div class="toggle-label">Show lane icon on picks</div>
+              <div class="toggle-desc">Show a 36 px lane icon beside the player name on /display (default off)</div>
+            </div>
+            <label class="switch"><input id="dispShowLaneIcon" type="checkbox"
+                data-display-setting="showLaneIcon"><span class="switch-track"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
               <div class="toggle-label">Show team logos</div>
               <div class="toggle-desc">Display uploaded team logos in the team headers</div>
             </div>
@@ -714,6 +726,85 @@
             <label class="switch"><input id="dispShowDraftOrder" type="checkbox"
                 data-display-setting="showDraftOrder"><span class="switch-track"></span></label>
           </div>
+        </div>
+
+        <div class="card" id="loadingSettings">
+          <div class="card-title">Loading screen</div>
+          <p class="hint">Layout preset and sharp-art options for the loading overlay. Hero cards use the server
+            renditions (never upscaled); option changes apply live.</p>
+          <div class="form-grid three">
+            <label class="field"><span class="lbl">Layout preset</span>
+              <select class="inp" id="loadLayout">
+                <option value="split">Split (card hero + player plate)</option>
+                <option value="overlay">Overlay (classic full-card hero)</option>
+                <option value="tall">Tall hero</option>
+              </select>
+            </label>
+            <label class="field"><span class="lbl">Hero fit</span>
+              <select class="inp" id="loadFit">
+                <option value="cover">Cover (per-hero crop)</option>
+                <option value="contain-top">Contain top</option>
+              </select>
+            </label>
+            <label class="field"><span class="lbl">Player photo</span>
+              <select class="inp" id="loadPlayer">
+                <option value="overlay">Overlay (cutout over hero)</option>
+                <option value="below">Below hero</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label class="field"><span class="lbl">Hero zone % <em>0 = preset</em></span>
+              <input class="inp" id="loadHeroZone" type="number" min="0" max="92" step="1" value="0">
+            </label>
+            <label class="field"><span class="lbl">Card gap px <em>0 = 8</em></span>
+              <input class="inp" id="loadGap" type="number" min="0" max="60" step="1" value="0">
+            </label>
+            <label class="field"><span class="lbl">Side margins px <em>0 = 48</em></span>
+              <input class="inp" id="loadMargin" type="number" min="0" max="200" step="1" value="0">
+            </label>
+            <label class="field"><span class="lbl">Player name size px <em>min 16</em></span>
+              <input class="inp" id="loadNameSize" type="number" min="0" max="64" step="1" value="0">
+            </label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-label">Role label beside lane icon</div>
+              <div class="toggle-desc">Off by default: the lane icon alone sits under the player name. Turn on to add a tiny role label.</div>
+            </div>
+            <label class="switch"><input id="loadRoleLabel" type="checkbox"><span class="switch-track"></span></label>
+          </div>
+          <div class="filter-bar">
+            <button class="btn btn-gold btn-sm" id="btnSaveLoading" type="button">Save loading options</button>
+            <button class="btn btn-ghost btn-sm" id="btnResetLoading" type="button">Reset to preset defaults</button>
+            <button class="btn btn-ghost btn-sm" id="btnReloadLoading" type="button">Reload preview</button>
+          </div>
+          <div class="loading-preview-wrap">
+            <iframe id="loadingPreview" title="Loading screen preview" src="/loading" tabindex="-1"></iframe>
+          </div>
+          <div class="card-title" style="margin-top:14px">Preflight panel</div>
+          <p class="hint">Checks every hero used by the loading cards: stored portrait resolution vs. the loading
+            rendition target (344 × 940, 2× CSS). LOW-RES means the stored portrait is below the target or its short
+            side is under 600 px.</p>
+          <div id="loadPreflightList" class="preflight-list"></div>
+        </div>
+
+        <div class="card" id="roleIconSettings">
+          <div class="card-title">Role icons</div>
+          <p class="hint">Lane icons (EXP, Jungle, Mid, Gold, Roam) are shown under player names; hero role icons are
+            optional. Resolution order: uploaded (Media Library “Roles” folder) → official importer → bundled original
+            fallback. Official MLBB icons are Moonton's assets — the operator is responsible for usage rights.</p>
+          <div class="filter-bar">
+            <label class="btn btn-gold btn-sm as-btn" for="rolePackFile">Upload icon pack (ZIP)</label>
+            <input class="inp file-input" id="rolePackFile" type="file" accept=".zip,application/zip">
+            <button class="btn btn-ghost btn-sm" id="btnUploadRolePack" type="button">Import ZIP</button>
+            <button class="btn btn-ghost btn-sm" id="btnReloadRoleIcons" type="button">Refresh</button>
+          </div>
+          <p class="hint">The ZIP should contain files named <code>exp.png</code>, <code>jungle.png</code>,
+            <code>mid.png</code>, <code>gold.png</code>, <code>roam.png</code> and optionally
+            <code>tank.png</code>, <code>fighter.png</code>, <code>assassin.png</code>, <code>mage.png</code>,
+            <code>marksman.png</code>, <code>support.png</code> (SVG is sanitized and kept).</p>
+          <div id="roleIconList" class="role-icon-list"></div>
+          <div class="hint" id="roleIconsNote"></div>
         </div>
 
         <div class="card">
@@ -975,6 +1066,308 @@
         </div>
       </section>
 
+      <!-- ============ SCREENS (/screen pre-show / break / next / ending) ============ -->
+      <section class="section" id="sec-screens" data-section="screens">
+        <div class="section-head">
+          <div>
+            <h1>Screens</h1>
+            <p>Pre-show, break, up-next and ending pages for OBS. The countdown is server-authoritative: every open
+              client counts down from the same end time.</p>
+          </div>
+          <div class="head-actions">
+            <a class="btn btn-ghost btn-sm" href="/screen" target="_blank" rel="noopener">Open /screen ↗</a>
+            <a class="btn btn-gold btn-sm" href="/control" target="_blank" rel="noopener">Quick Control ↗</a>
+          </div>
+        </div>
+
+        <div class="card" id="whatChangedCard">
+          <div class="card-title">What changed (seventh follow-up)</div>
+          <p class="hint">Existing data dirs migrate automatically and idempotently. Hero roles on <code>/display</code>
+            are now <b>OFF</b> by default (turn “Hero roles” back on under Display settings if you want them); the
+            new lane-icon toggle is OFF by default. <code>/loading</code> defaults to the new <b>Split</b> layout
+            (Overlay restores the previous look); role labels under player names are OFF by default, replaced by
+            lane icons. Hero crop X/Y values fan out to the loading, pick and ban crops; stored hero portraits are
+            re-rendered up to 1280 px long side and per-usage renditions are generated on demand at
+            <code>/r/&lt;portraitHash&gt;/&lt;usage&gt;.webp</code>. The countdown, screen content, presets, schedule,
+            ticker and socials live in <code>state.json</code>; uploaded screen video/music live in
+            <code>DATA_DIR/screen-media/</code>. Hero portraits are now fetched only from the MLBB Fandom
+            wiki (one canonical pure-art <code>HeroNNN-portrait.png</code> per hero; no official CDN or generic
+            search), and the hero editor offers a drag / zoom / slider resize preview with three live crops
+            before saving. Existing settings and draft state are untouched.</p>
+        </div>
+
+        <div class="card">
+          <div class="scr-tabs" role="tablist">
+            <button class="scr-tab active" id="scrTabLive" type="button">Live</button>
+            <button class="scr-tab" id="scrTabContent" type="button">Content</button>
+            <button class="scr-tab" id="scrTabSchedule" type="button">Schedule</button>
+            <button class="scr-tab" id="scrTabTicker" type="button">Ticker &amp; Socials</button>
+            <button class="scr-tab" id="scrTabBg" type="button">Background &amp; Music</button>
+          </div>
+
+          <!-- LIVE -->
+          <div class="scr-panel" id="scrPanelLive">
+            <div class="card-title">Mode</div>
+            <div class="scr-mode-row">
+              <button class="btn btn-mode" id="scrModeStarting" type="button" data-screen-mode="starting">STARTING SOON</button>
+              <button class="btn btn-mode" id="scrModeBreak" type="button" data-screen-mode="break">BE RIGHT BACK</button>
+              <button class="btn btn-mode" id="scrModeNext" type="button" data-screen-mode="next">UP NEXT</button>
+              <button class="btn btn-mode" id="scrModeEnding" type="button" data-screen-mode="ending">ENDING</button>
+            </div>
+            <p class="hint">Locked routes ignore live mode changes: <code>/screen/starting</code>,
+              <code>/screen/break</code>, <code>/screen/next</code>, <code>/screen/ending</code> (also
+              <code>/screen?mode=break&amp;lock=1</code>). <a href="/screen/break" target="_blank" rel="noopener">Open locked break ↗</a></p>
+
+            <div class="card-title" style="margin-top:14px">Countdown</div>
+            <div class="scr-cd-status" id="scrCdState">IDLE 00:00</div>
+            <div class="form-grid three">
+              <label class="field"><span class="lbl">Duration <em>HH:MM:SS, up to 99:59:59</em></span>
+                <input class="inp" id="scrCdTime" type="text" value="00:15:00" autocomplete="off" placeholder="00:15:00">
+              </label>
+              <label class="field"><span class="lbl">or target clock time <em>HH:MM</em></span>
+                <input class="inp" id="scrCdTarget" type="text" value="" autocomplete="off" placeholder="19:30">
+              </label>
+              <label class="field"><span class="lbl">Target date <em>optional YYYY-MM-DD</em></span>
+                <input class="inp" id="scrCdDate" type="text" value="" autocomplete="off" placeholder="2026-12-27">
+              </label>
+              <label class="field"><span class="lbl">Timezone</span>
+                <input class="inp" id="scrCdTZ" type="text" value="Asia/Bangkok" autocomplete="off" placeholder="Asia/Bangkok">
+              </label>
+              <label class="field"><span class="lbl">Label shown on stream</span>
+                <input class="inp" id="scrCdLabel" type="text" value="LIVE IN" autocomplete="off">
+              </label>
+            </div>
+            <div class="filter-bar">
+              <button class="btn btn-gold btn-sm" id="scrCdSetDuration" type="button">Set duration</button>
+              <button class="btn btn-gold btn-sm" id="scrCdSetTarget" type="button">Set target time</button>
+              <button class="btn btn-ghost btn-sm" id="scrCdStart" type="button">Start</button>
+              <button class="btn btn-ghost btn-sm" id="scrCdPause" type="button">Pause</button>
+              <button class="btn btn-ghost btn-sm" id="scrCdResume" type="button">Resume</button>
+              <button class="btn btn-ghost btn-sm" id="scrCdReset" type="button">Reset</button>
+              <button class="btn btn-ghost btn-sm" id="scrCdSkip" type="button">Skip to zero</button>
+            </div>
+            <div class="filter-bar">
+              <button class="btn btn-ghost btn-sm" id="scrAdd10" type="button">+10 min</button>
+              <button class="btn btn-ghost btn-sm" id="scrAdd5" type="button">+5 min</button>
+              <button class="btn btn-ghost btn-sm" id="scrAdd1" type="button">+1 min</button>
+              <button class="btn btn-ghost btn-sm" id="scrAddMinus1" type="button">−1 min</button>
+              <span class="hint" id="scrCdHint"></span>
+            </div>
+
+            <div class="card-title" style="margin-top:14px">Saved presets</div>
+            <div class="filter-bar">
+              <input class="inp" id="scrPresetName" type="text" placeholder="Preset name (e.g. Pre-show 15:00)" maxlength="60">
+              <button class="btn btn-gold btn-sm" id="btnScrSavePreset" type="button">Save current as preset</button>
+            </div>
+            <div id="scrPresetList" class="scr-list"></div>
+
+            <div class="card-title" style="margin-top:14px">Live preview</div>
+            <div class="scr-preview-wrap">
+              <iframe id="scrPreview" title="Screen preview" src="/screen" tabindex="-1"></iframe>
+            </div>
+            <div class="filter-bar">
+              <button class="btn btn-ghost btn-sm" id="btnScrReloadPreview" type="button">Reload preview</button>
+              <span class="muted small">The preview follows the live state, including the countdown.</span>
+            </div>
+          </div>
+
+          <!-- CONTENT -->
+          <div class="scr-panel" id="scrPanelContent" hidden>
+            <label class="field narrow"><span class="lbl">Mode to edit</span>
+              <select class="inp" id="scrContentMode">
+                <option value="starting">Starting soon</option>
+                <option value="break">Be right back / Intermission</option>
+                <option value="next">Up next</option>
+                <option value="ending">Ending</option>
+              </select>
+            </label>
+            <div class="form-grid two">
+              <label class="field"><span class="lbl">Headline <em>Burmese / Thai / Latin</em></span>
+                <input class="inp" id="scrHeadline" type="text" maxlength="80" autocomplete="off">
+              </label>
+              <label class="field"><span class="lbl">Sub-text</span>
+                <input class="inp" id="scrSubText" type="text" maxlength="160" autocomplete="off">
+              </label>
+              <label class="field"><span class="lbl">“Live in” label</span>
+                <input class="inp" id="scrLiveLabel" type="text" maxlength="40" autocomplete="off">
+              </label>
+              <label class="field"><span class="lbl">Countdown style</span>
+                <select class="inp" id="scrCountdownStyle">
+                  <option value="digits">Digits</option>
+                  <option value="digits-bar">Digits + bar</option>
+                  <option value="digits-ring">Digits + ring</option>
+                </select>
+              </label>
+              <label class="field"><span class="lbl">Up Next source</span>
+                <select class="inp" id="scrUpNextSource">
+                  <option value="teams">Current draft teams (Blue vs Red)</option>
+                  <option value="schedule">First upcoming schedule item</option>
+                </select>
+              </label>
+              <label class="field"><span class="lbl">Ticker speed <em>px/sec</em></span>
+                <input class="inp" id="scrTickerSpeed" type="number" min="20" max="400" step="1" value="90">
+              </label>
+              <label class="field"><span class="lbl">On-zero text</span>
+                <input class="inp" id="scrOnZeroText" type="text" maxlength="60" autocomplete="off" value="WE ARE LIVE">
+              </label>
+              <label class="field"><span class="lbl">On-zero hold <em>seconds</em></span>
+                <input class="inp" id="scrOnZeroHold" type="number" min="0" max="120" step="1" value="6">
+              </label>
+              <label class="field"><span class="lbl">After hold</span>
+                <select class="inp" id="scrOnZeroAfter">
+                  <option value="hold">Hold (keep showing)</option>
+                  <option value="fadeOut">Fade out (800 ms to transparent)</option>
+                  <option value="none">Clear</option>
+                </select>
+              </label>
+              <label class="field"><span class="lbl">On-zero sound <em>best-effort chime</em></span>
+                <select class="inp" id="scrOnZeroSound">
+                  <option value="">No sound</option>
+                  <option value="chime">Chime</option>
+                </select>
+              </label>
+              <label class="field"><span class="lbl">OBS scene <em>optional, Phase 4</em></span>
+                <input class="inp" id="scrOnZeroObs" type="text" maxlength="80" autocomplete="off" placeholder="Scene name">
+              </label>
+            </div>
+            <div class="toggle-row"><div><div class="toggle-label">Header</div><div class="toggle-desc">Branding logos, tournament, season and stage</div></div>
+              <label class="switch"><input id="scrShowHeader" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Headline + sub-text</div><div class="toggle-desc">Chamfered headline plate with trim underline</div></div>
+              <label class="switch"><input id="scrShowHeadline" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Countdown</div><div class="toggle-desc">Large tabular digits with label and optional bar/ring</div></div>
+              <label class="switch"><input id="scrShowCountdown" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Last-10 overlay</div><div class="toggle-desc">Big centered 10…1 with ring during the final 10 seconds (default ON)</div></div>
+              <label class="switch"><input id="scrShowLast10" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Up Next card</div><div class="toggle-desc">Teams VS, game number, best-of, stage and start time</div></div>
+              <label class="switch"><input id="scrShowUpNext" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Schedule rail</div><div class="toggle-desc">Up to 6 schedule items, next highlighted, done dimmed</div></div>
+              <label class="switch"><input id="scrShowSchedule" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Casters strip</div><div class="toggle-desc">Visible casters with photos</div></div>
+              <label class="switch"><input id="scrShowCasters" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Sponsors strip</div><div class="toggle-desc">Sponsor logos from the Media Library “Sponsors” folder</div></div>
+              <label class="switch"><input id="scrShowSponsors" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Socials strip</div><div class="toggle-desc">Up to 5 handles</div></div>
+              <label class="switch"><input id="scrShowSocials" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Ticker</div><div class="toggle-desc">Scrolling message line</div></div>
+              <label class="switch"><input id="scrShowTicker" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Pause indicator on stream</div><div class="toggle-desc">Show “PAUSED” while the countdown is paused (default OFF; pausing always freezes silently)</div></div>
+              <label class="switch"><input id="scrShowPause" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="toggle-row"><div><div class="toggle-label">Ending credits loop</div><div class="toggle-desc">Slow credits scroll listing casters and sponsors (ending mode)</div></div>
+              <label class="switch"><input id="scrShowCredits" type="checkbox"><span class="switch-track"></span></label></div>
+            <div class="filter-bar">
+              <button class="btn btn-gold" id="btnSaveScrContent" type="button">Save content for this mode</button>
+            </div>
+          </div>
+
+          <!-- SCHEDULE -->
+          <div class="scr-panel" id="scrPanelSchedule" hidden>
+            <div class="card-title">Schedule <span class="muted small" id="scrScheduleCount">0 / 6</span></div>
+            <div id="scrScheduleList" class="scr-list"></div>
+            <div class="form-grid three" style="margin-top:12px">
+              <label class="field"><span class="lbl">Time / date-time</span><input class="inp" id="scrSchTime" type="text" placeholder="19:30" maxlength="40"></label>
+              <label class="field"><span class="lbl">Team A</span><input class="inp" id="scrSchTeamA" type="text" placeholder="Team A" maxlength="60"></label>
+              <label class="field"><span class="lbl">Team B</span><input class="inp" id="scrSchTeamB" type="text" placeholder="Team B" maxlength="60"></label>
+              <label class="field"><span class="lbl">Stage</span><input class="inp" id="scrSchStage" type="text" placeholder="Group A" maxlength="60"></label>
+              <label class="field"><span class="lbl">Status</span>
+                <select class="inp" id="scrSchStatus">
+                  <option value="upcoming">Upcoming</option>
+                  <option value="live">Live</option>
+                  <option value="done">Done</option>
+                </select>
+              </label>
+              <div class="field"><span class="lbl">&nbsp;</span><button class="btn btn-gold" id="btnScrAddSchedule" type="button">Add schedule item</button></div>
+            </div>
+            <div class="card-title" style="margin-top:14px">Paste from CSV</div>
+            <p class="hint">One match per line: <code>time,teamA,teamB,stage,status</code>. Header row optional. Quotes are supported.</p>
+            <textarea class="inp" id="scrCsv" rows="4" placeholder="19:30,Team A,Team B,Group A,upcoming"></textarea>
+            <div class="filter-bar">
+              <button class="btn btn-gold btn-sm" id="btnScrImportCsv" type="button">Import CSV (append)</button>
+              <button class="btn btn-ghost btn-sm" id="btnScrImportCsvReplace" type="button">Import CSV (replace)</button>
+            </div>
+          </div>
+
+          <!-- TICKER & SOCIALS -->
+          <div class="scr-panel" id="scrPanelTicker" hidden>
+            <div class="card-title">Ticker messages <span class="muted small" id="scrTickerCount">0</span></div>
+            <div id="scrTickerList" class="scr-list"></div>
+            <div class="filter-bar">
+              <input class="inp" id="scrTickerInput" type="text" maxlength="180" placeholder="New ticker message (max 180 chars)">
+              <button class="btn btn-gold btn-sm" id="btnScrAddTicker" type="button">Add message</button>
+            </div>
+            <div class="card-title" style="margin-top:16px">Socials <span class="muted small" id="scrSocialCount">0 / 5</span></div>
+            <div id="scrSocialList" class="scr-list"></div>
+            <div class="filter-bar">
+              <select class="inp inp-sm" id="scrSocialIcon">
+                <option value="facebook">Facebook</option>
+                <option value="tiktok">TikTok</option>
+                <option value="youtube">YouTube</option>
+                <option value="instagram">Instagram</option>
+                <option value="x">X</option>
+                <option value="discord">Discord</option>
+              </select>
+              <input class="inp" id="scrSocialHandle" type="text" maxlength="60" placeholder="@handle or page name">
+              <button class="btn btn-gold btn-sm" id="btnScrAddSocial" type="button">Add social</button>
+            </div>
+          </div>
+
+          <!-- BACKGROUND & MUSIC -->
+          <div class="scr-panel" id="scrPanelBg" hidden>
+            <div class="card-title">Background</div>
+            <div class="form-grid three">
+              <label class="field"><span class="lbl">Kind</span>
+                <select class="inp" id="scrBgKind">
+                  <option value="gradient">Animated gradient (built-in)</option>
+                  <option value="image">Image</option>
+                  <option value="video">Video (WebM / MP4, muted loop)</option>
+                  <option value="none">None (solid navy)</option>
+                </select>
+              </label>
+              <label class="field"><span class="lbl">Media Library ID or URL <em>optional</em></span>
+                <input class="inp" id="scrBgMedia" type="text" placeholder="Media item id or /screen-media/...">
+              </label>
+              <label class="field"><span class="lbl">Upload image / video</span>
+                <input class="inp file-input" id="scrBgFile" type="file" accept="image/*,video/webm,video/mp4">
+              </label>
+              <label class="field"><span class="lbl">Overlay darkness <span id="scrBgOverlayVal">35%</span></span>
+                <input id="scrBgOverlay" type="range" min="0" max="100" step="1" value="35">
+              </label>
+            </div>
+            <div class="filter-bar">
+              <button class="btn btn-gold btn-sm" id="btnScrUploadBg" type="button">Upload file (≤ 50 MB video / 10 MB image)</button>
+              <label class="check"><input id="scrBgReduce" type="checkbox"><span>Reduce motion (stop background animation)</span></label>
+              <button class="btn btn-gold btn-sm" id="btnSaveScrBg" type="button">Save background</button>
+            </div>
+            <div class="card-title" style="margin-top:16px">Background music</div>
+            <p class="hint">Optional MP3 / OGG / M4A, ≤ 20 MB. Default OFF. OBS browser sources do not mix audio into
+              the stream by default — use OBS “Control audio via OBS” (Advanced Audio Properties / browser source
+              settings) to route the music.</p>
+            <div class="form-grid three">
+              <label class="field"><span class="lbl">Music Library ID or URL <em>optional</em></span>
+                <input class="inp" id="scrMusicMedia" type="text" placeholder="/screen-media/...">
+              </label>
+              <label class="field"><span class="lbl">Upload audio</span>
+                <input class="inp file-input" id="scrMusicFile" type="file" accept="audio/mpeg,audio/ogg,audio/mp4,.mp3,.ogg,.m4a">
+              </label>
+              <label class="field"><span class="lbl">Volume <span id="scrMusicVolumeVal">40%</span></span>
+                <input id="scrMusicVolume" type="range" min="0" max="100" step="1" value="40">
+              </label>
+              <label class="field"><span class="lbl">Fade in <em>seconds</em></span>
+                <input class="inp" id="scrMusicFadeIn" type="number" min="0" max="30" step="1" value="2">
+              </label>
+              <label class="field"><span class="lbl">Fade out last <em>seconds</em></span>
+                <input class="inp" id="scrMusicFadeOut" type="number" min="0" max="60" step="1" value="5">
+              </label>
+            </div>
+            <div class="filter-bar">
+              <button class="btn btn-gold btn-sm" id="btnScrUploadMusic" type="button">Upload audio (≤ 20 MB)</button>
+              <label class="check"><input id="scrMusicEnabled" type="checkbox"><span>Enable background music (default OFF)</span></label>
+              <label class="check"><input id="scrMusicLoop" type="checkbox" checked><span>Loop</span></label>
+              <button class="btn btn-gold btn-sm" id="btnSaveScrMusic" type="button">Save music</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ============ DATA & BACKUP ============ -->
       <section class="section" id="sec-data" data-section="data">
         <div class="section-head">
@@ -1073,10 +1466,14 @@
       </div>
       <div class="modal-body hero-edit">
         <div class="hero-edit-media">
-          <div class="crop-box">
-            <img id="heroPreviewImg" alt="Hero image preview" hidden>
-            <div class="crop-fb" id="heroPreviewFb">NO IMAGE</div>
+          <div class="field">
+            <span class="lbl">Resize &amp; crop preview <em>drag the image to reposition</em></span>
+            <div class="crop-box" id="heroCropBox">
+              <img id="heroPreviewImg" alt="Hero image resize and crop preview" draggable="false" hidden>
+              <div class="crop-fb" id="heroPreviewFb">NO IMAGE</div>
+            </div>
           </div>
+          <div class="hint" id="heroResizeInfo">Choose or fetch a portrait to preview its stored resize.</div>
           <label class="field">
             <span class="lbl">Crop X <span class="crop-val" id="heroCropXVal">50%</span></span>
             <input id="heroCropX" type="range" min="0" max="100" step="1" value="50">
@@ -1085,6 +1482,23 @@
             <span class="lbl">Crop Y <span class="crop-val" id="heroCropYVal">50%</span></span>
             <input id="heroCropY" type="range" min="0" max="100" step="1" value="50">
           </label>
+          <div class="form-grid two">
+            <label class="field"><span class="lbl">Crop usage</span>
+              <select class="inp" id="heroCropUsage">
+                <option value="loading">Loading card (portrait)</option>
+                <option value="pick">Pick slot</option>
+                <option value="ban">Ban slot</option>
+              </select>
+            </label>
+            <label class="field"><span class="lbl">Zoom <span class="crop-val" id="heroCropZoomVal">1.00×</span></span>
+              <input id="heroCropZoom" type="range" min="100" max="250" step="5" value="100">
+            </label>
+          </div>
+          <div class="crop-previews" id="heroCropPreviews"></div>
+          <div class="filter-bar">
+            <button class="btn btn-ghost btn-sm" id="btnFaceFocus" type="button">Face focus</button>
+            <button class="btn btn-ghost btn-sm" id="btnHeroCropReset" type="button">Reset crop</button>
+          </div>
           <div class="field">
             <label class="lbl" for="heroFile">Upload image</label>
             <input class="inp file-input" id="heroFile" type="file" accept="image/*">
@@ -1321,7 +1735,7 @@
             <span class="lbl">Source</span>
             <select class="inp" id="syncSource">
               <option value="official">Official (mobilelegends.com)</option>
-              <option value="fandom">Fandom wiki (fallback)</option>
+              <option value="fandom">Fandom wiki (metadata; images always Fandom)</option>
             </select>
           </label>
           <button class="btn btn-gold" id="btnHeroCheck" type="button">Check for updates</button>

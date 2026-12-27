@@ -1103,7 +1103,7 @@ func TestMediaLibraryUploadsAndServing(t *testing.T) {
 	if err := json.Unmarshal(b, &lib); err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"Season", "University", "Teams", "Casters", "Sponsors", "Frames", "Fonts", "Misc"}
+	wantNames := []string{"Season", "University", "Teams", "Casters", "Sponsors", "Frames", "Fonts", "Roles", "Misc"}
 	if len(lib.Folders) != len(wantNames) {
 		t.Fatalf("folders = %+v", lib.Folders)
 	}

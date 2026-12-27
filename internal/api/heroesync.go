@@ -161,6 +161,11 @@ func (s *Service) CheckHeroes(ctx context.Context, kind herosource.SourceKind) (
 	if err != nil {
 		return herosource.Diff{}, err
 	}
+	// Discover role/lane icons from the real official response (failures are
+	// silent: uploaded icons and bundled fallbacks keep working).
+	if o, ok := src.(*herosource.Official); ok {
+		s.discoverRoleIconsFromOfficial(ctx, o.RoleIconCandidates())
+	}
 	s.catalogMu.RLock()
 	heroes := append([]draft.Hero(nil), s.heroes...)
 	s.catalogMu.RUnlock()
@@ -307,12 +312,20 @@ func (s *Service) StartHeroSync(kind herosource.SourceKind, fetchImages, overwri
 				only[r.Remote.ID] = true
 			}
 		}
+		// Images come from the Fandom wiki only, even when metadata was
+		// checked against the official feed.
+		var imageWarnings []string
+		if fetchImages {
+			update(jobs.Progress{Message: "Resolving Fandom portraits…", Done: 1, Total: 3})
+			imageWarnings = s.enrichDiffWithFandomImages(context.Background(), &diff, only)
+		}
 		out, res := herosource.Apply(diff, heroes, herosource.ImportOptions{
 			OverwriteEdits:  overwrite,
 			FetchImages:     fetchImages,
 			ResolveImageURL: resolve,
 			Only:            only,
 		})
+		res.Warnings = append(imageWarnings, res.Warnings...)
 		update(jobs.Progress{Message: "Saving the catalog…", Done: 2, Total: 3})
 		if err := s.st.SaveHeroes(out); err != nil {
 			s.jobs.Fail(jobID, err.Error())
@@ -334,6 +347,16 @@ func (s *Service) StartHeroSync(kind herosource.SourceKind, fetchImages, overwri
 		})
 	})
 	return jobID, nil
+}
+
+// enrichDiffWithFandomImages rewrites the diff's image URLs so a sync only
+// ever downloads hero images from the Fandom wiki. It returns non-fatal
+// warnings (icons unavailable, hero has no canonical portrait).
+func (s *Service) enrichDiffWithFandomImages(ctx context.Context, diff *herosource.Diff, only map[string]bool) []string {
+	do := s.sourceHTTP()
+	return herosource.EnrichDiffWithFandomImagesOnly(ctx, s.sources.FandomBaseURL, diff, only, func(cctx context.Context, rawURL string) ([]byte, error) {
+		return do(cctx, http.MethodGet, rawURL, nil, http.Header{})
+	})
 }
 
 // heroImageResolver downloads hero art through the shared hygiene client
@@ -387,8 +410,10 @@ func (s *Service) ApplyHeroDiff(diff herosource.Diff, only []string, overwrite, 
 		}
 	}
 	var resolve func(url, kind string) (string, error)
+	var imageWarnings []string
 	if fetchImages {
 		resolve = s.heroImageResolver(context.Background())
+		imageWarnings = s.enrichDiffWithFandomImages(context.Background(), &diff, sel)
 	}
 	s.catalogMu.RLock()
 	heroes := append([]draft.Hero(nil), s.heroes...)
@@ -410,7 +435,7 @@ func (s *Service) ApplyHeroDiff(diff herosource.Diff, only []string, overwrite, 
 	s.mu.Unlock()
 	return ImportResult{
 		Added: res.Added, Updated: res.Updated, Skipped: res.Skipped,
-		ImagesStored: res.ImagesStored, Warnings: res.Warnings,
+		ImagesStored: res.ImagesStored, Warnings: append(imageWarnings, res.Warnings...),
 	}, nil
 }
 

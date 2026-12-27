@@ -588,6 +588,139 @@
     setText('ctlConnText', connected ? 'LIVE' : 'RECONNECTING');
   }
 
+  // ------------------------------------------------------------------ screen
+  var scr = { payload: null, receivedAt: 0 };
+
+  function parseScrDuration(text) {
+    var parts = String(text || '').trim().split(':');
+    if (parts.length < 2 || parts.length > 3) return NaN;
+    var h = parts.length === 3 ? Number(parts[0]) : 0;
+    var m = Number(parts[parts.length - 2]);
+    var s = Number(parts[parts.length - 1]);
+    if (!isFinite(h) || !isFinite(m) || !isFinite(s)) return NaN;
+    if (h < 0 || h > 99 || m < 0 || m > 59 || s < 0 || s > 59) return NaN;
+    if (Math.floor(h) !== h || Math.floor(m) !== m || Math.floor(s) !== s) return NaN;
+    return ((h * 60 + m) * 60 + s) * 1000;
+  }
+
+  function fmtScrMs(ms) {
+    var total = Math.max(0, Math.round(ms / 1000));
+    var h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return p2(h) + ':' + p2(m) + ':' + p2(s);
+  }
+
+  function scrRemainingMs() {
+    var p = scr.payload;
+    if (!p || !p.state || !p.state.countdown) return 0;
+    var cd = p.state.countdown;
+    if (cd.status === 'running') {
+      var now = Number(p.serverNowMs) + (Date.now() - scr.receivedAt);
+      return Math.max(0, Number(cd.endsAtMs) - now);
+    }
+    if (cd.status === 'paused') return Math.max(0, Number(cd.remainingMs) || 0);
+    return 0;
+  }
+
+  function renderScreenControl() {
+    var p = scr.payload;
+    var modes = ['starting', 'break', 'next', 'ending'];
+    var ids = { starting: 'ctlScrStarting', break: 'ctlScrBreak', next: 'ctlScrNext', ending: 'ctlScrEnding' };
+    var active = p && p.mode;
+    for (var i = 0; i < modes.length; i++) {
+      var btn = $(ids[modes[i]]);
+      if (btn) btn.classList.toggle('on-blue', active === modes[i]);
+    }
+    if (!p) return;
+    var cd = (p.state && p.state.countdown) || {};
+    var rem = scrRemainingMs();
+    if (cd.status === 'done') {
+      setText('ctlScrStatus', 'Mode: ' + active + ' · countdown DONE · ' + (cd.onZero && cd.onZero.text ? cd.onZero.text : 'on-zero state') + (cd.onZero && cd.onZero.after === 'fadeOut' ? ' · fades out on stream' : ''));
+    } else if (cd.status === 'running') {
+      setText('ctlScrStatus', 'Mode: ' + active + ' · RUNNING · ' + fmtScrMs(rem) + ' remaining' + (cd.label ? ' · ' + cd.label : ''));
+    } else if (cd.status === 'paused') {
+      setText('ctlScrStatus', 'Mode: ' + active + ' · PAUSED · ' + fmtScrMs(rem) + ' remaining' + (cd.label ? ' · ' + cd.label : ''));
+    } else {
+      setText('ctlScrStatus', 'Mode: ' + active + ' · countdown idle' + (cd.label ? ' · ' + cd.label : ''));
+    }
+    renderScreenPresets((p.state && p.state.presets) || []);
+  }
+
+  var scrPresetKey = '';
+
+  function renderScreenPresets(list) {
+    var host = $('ctlScrPresets');
+    if (!host) return;
+    var key = '';
+    for (var k = 0; k < list.length; k++) key += (list[k].id || '') + '|' + (list[k].name || '') + ';';
+    if (key === scrPresetKey && host.firstChild) return;
+    scrPresetKey = key;
+    clear(host);
+    host.appendChild(el('span', '', 'Presets: '));
+    if (!list.length) {
+      host.appendChild(el('span', 'hint', 'none saved (create them in Admin → Screens)'));
+      return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (pre) {
+        var btn = el('button', 'btn btn-ghost btn-sm', pre.name || 'Preset');
+        btn.type = 'button';
+        btn.title = (pre.mode ? pre.mode + ' · ' : '') + (pre.kind === 'target' ? (pre.time || '') + (pre.date ? ' ' + pre.date : '') : fmtScrMs(Number(pre.durationMs) || 0));
+        btn.addEventListener('click', function () {
+          api('POST', '/api/screen/presets/' + encodeURIComponent(pre.id) + '/start', {}).then(function () {
+            toast('Preset started: ' + (pre.name || pre.id), 'ok');
+          }).catch(fail);
+        });
+        host.appendChild(btn);
+      })(list[i]);
+    }
+  }
+
+  function applyScreenPayload(p) {
+    if (!p || !p.state) return;
+    scr.payload = p;
+    scr.receivedAt = Date.now();
+    renderScreenControl();
+  }
+
+  function scrAction(action) {
+    api('POST', '/api/screen/countdown/' + action, {}).then(function () {
+      return refreshScreen();
+    }).catch(fail);
+  }
+
+  function refreshScreen() {
+    return api('GET', '/api/screen').then(applyScreenPayload).catch(function () { /* SSE will catch up */ });
+  }
+
+  function setScrDuration() {
+    var ms = parseScrDuration($('ctlScrDuration').value);
+    if (isNaN(ms)) {
+      toast('Duration must be HH:MM:SS (max 99:59:59)', 'warn');
+      return;
+    }
+    api('POST', '/api/screen/countdown/set', { kind: 'duration', durationMs: ms }).then(function () {
+      toast('Countdown set and started: ' + fmtScrMs(ms), 'ok');
+      return refreshScreen();
+    }).catch(function (err) {
+      if (err && err.code === 'TIME_OUT_OF_RANGE') toast('Countdown is limited to 99:59:59.', 'warn');
+      else fail(err);
+    });
+  }
+
+  function scrAdd(min) {
+    api('POST', '/api/screen/countdown/add', { deltaMs: min * 60000 }).then(function () {
+      return refreshScreen();
+    }).catch(fail);
+  }
+
+  function setScrMode(mode) {
+    api('POST', '/api/screen/mode', { mode: mode }).then(function () {
+      toast('Screen mode: ' + mode, 'ok');
+      return refreshScreen();
+    }).catch(fail);
+  }
+
   // ----------------------------------------------------------------- wiring
   function wire() {
     var b = $('ctlHeadsBlue'), r = $('ctlHeadsRed'), both = $('ctlHeadsBoth');
@@ -620,6 +753,31 @@
     if (copy) copy.addEventListener('click', copyPrevious);
     var keep = $('ctlLineupKeep');
     if (keep) keep.addEventListener('change', function () { patchKeep(keep.checked); });
+    var scrModeIds = ['ctlScrStarting', 'ctlScrBreak', 'ctlScrNext', 'ctlScrEnding'];
+    for (var i = 0; i < scrModeIds.length; i++) {
+      (function (id) {
+        var mb = $(id);
+        if (mb) mb.addEventListener('click', function () { setScrMode(mb.getAttribute('data-screen-mode')); });
+      })(scrModeIds[i]);
+    }
+    var scrClicks = {
+      ctlScrSetDuration: setScrDuration,
+      ctlScrStart: function () { scrAction('start'); },
+      ctlScrPause: function () { scrAction('pause'); },
+      ctlScrResume: function () { scrAction('resume'); },
+      ctlScrReset: function () { scrAction('reset'); },
+      ctlScrSkip: function () { scrAction('skip'); },
+      ctlScrAdd10: function () { scrAdd(10); },
+      ctlScrAdd5: function () { scrAdd(5); },
+      ctlScrAdd1: function () { scrAdd(1); },
+      ctlScrMinus1: function () { scrAdd(-1); }
+    };
+    Object.keys(scrClicks).forEach(function (id) {
+      var sb = $(id);
+      if (sb) sb.addEventListener('click', scrClicks[id]);
+    });
+    var scrDur = $('ctlScrDuration');
+    if (scrDur) scrDur.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') setScrDuration(); });
     document.addEventListener('keydown', onKey);
   }
 
@@ -634,9 +792,13 @@
     });
     store.on('connection', function (p) { setConn(!!(p && p.connected)); });
     store.on('frame-heads', function (payload) { applyHeads(payload); });
+    store.on('screen', function (payload) { applyScreenPayload(payload); });
     store.start();
+    if (store.screenPayload) applyScreenPayload(store.screenPayload);
+    refreshScreen();
     clockTimer = setInterval(function () {
       if ((heads.visible.blue || heads.visible.red) && heads.hideAt) renderHeads();
+      if (scr.payload) renderScreenControl();
     }, 500);
     void clockTimer;
     document.body.setAttribute('data-ready', '1');

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -179,6 +180,19 @@ type settingsPatch struct {
 	ResetRoleChipAfterLock    *bool `json:"resetRoleChipAfterLock"`
 	AutoHideHeadsSec          *int  `json:"autoHideHeadsSec"`
 	AutoShowHeadsOnGameChange *bool `json:"autoShowHeadsOnGameChange"`
+	// Seventh follow-up settings.
+	ShowLaneIcon          *bool   `json:"showLaneIcon"`
+	RoleIconsJSON         *string `json:"roleIcons"`
+	RoleIconsImportedJSON *string `json:"roleIconsImported,omitempty"`
+	LoadingLayout         *string `json:"loadingLayout"`
+	LoadingRoleLabel      *bool   `json:"loadingRoleLabel"`
+	LoadingFit            *string `json:"loadingFit"`
+	LoadingHeroZone       *int    `json:"loadingHeroZone"`
+	LoadingPlayer         *string `json:"loadingPlayer"`
+	LoadingGap            *int    `json:"loadingGap"`
+	LoadingMargin         *int    `json:"loadingMargin"`
+	LoadingNameSize       *int    `json:"loadingNameSize"`
+	RenditionSizesJSON    *string `json:"renditionSizes,omitempty"`
 }
 
 func (p settingsPatch) apply(st *draft.Settings) {
@@ -229,12 +243,83 @@ func (p settingsPatch) apply(st *draft.Settings) {
 			st.AutoHideHeadsSec = *p.AutoHideHeadsSec
 		}
 	}
+	setBool(&st.ShowLaneIcon, p.ShowLaneIcon)
+	setBool(&st.LoadingRoleLabel, p.LoadingRoleLabel)
+	if p.RoleIconsJSON != nil {
+		st.RoleIconsJSON = *p.RoleIconsJSON
+	}
+	if p.RoleIconsImportedJSON != nil {
+		st.RoleIconsImportedJSON = *p.RoleIconsImportedJSON
+	}
+	if p.LoadingLayout != nil {
+		switch *p.LoadingLayout {
+		case "split", "overlay", "tall":
+			st.LoadingLayout = *p.LoadingLayout
+		}
+	}
+	if p.LoadingFit != nil {
+		switch *p.LoadingFit {
+		case "cover", "contain-top":
+			st.LoadingFit = *p.LoadingFit
+		}
+	}
+	if p.LoadingPlayer != nil {
+		switch *p.LoadingPlayer {
+		case "overlay", "below", "off":
+			st.LoadingPlayer = *p.LoadingPlayer
+		}
+	}
+	setClamped := func(dst *int, src *int, lo, hi int) {
+		if src == nil {
+			return
+		}
+		v := *src
+		if v < lo {
+			v = lo
+		}
+		if v > hi {
+			v = hi
+		}
+		*dst = v
+	}
+	setClamped(&st.LoadingHeroZone, p.LoadingHeroZone, 0, 95)
+	setClamped(&st.LoadingGap, p.LoadingGap, 0, 40)
+	setClamped(&st.LoadingMargin, p.LoadingMargin, 0, 200)
+	setClamped(&st.LoadingNameSize, p.LoadingNameSize, 0, 80)
+	if p.RenditionSizesJSON != nil {
+		st.RenditionSizesJSON = *p.RenditionSizesJSON
+	}
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var p settingsPatch
 	if !readJSON(w, r, &p) {
 		return
+	}
+	if p.RoleIconsJSON != nil {
+		// Validate the role icon map before saving (unknown roles / missing
+		// media are rejected instead of silently dropped).
+		var icons map[string]string
+		if strings.TrimSpace(*p.RoleIconsJSON) != "" {
+			if err := json.Unmarshal([]byte(*p.RoleIconsJSON), &icons); err == nil {
+				for k, v := range icons {
+					if _, ok := roleIconSlug(k); !ok {
+						writeError(w, http.StatusBadRequest, "BAD_REQUEST", "unknown role "+k)
+						return
+					}
+					if strings.TrimSpace(v) != "" {
+						if _, ok := s.svc.resolveRoleIconRef(v); !ok {
+							writeError(w, http.StatusNotFound, "MEDIA_NOT_FOUND", "role icon "+k+" references unknown media")
+							return
+						}
+					}
+				}
+			}
+		}
+	}
+	if p.RenditionSizesJSON != nil {
+		applyRenditionSizes(*p.RenditionSizesJSON)
+		s.svc.clearRenditionCache()
 	}
 	s.runCommand(w, func(e *draft.Engine) error {
 		st := e.State().Settings
@@ -646,15 +731,57 @@ func (s *Server) handlePlayerHeadDelete(w http.ResponseWriter, r *http.Request) 
 // --- Heroes ---
 
 type heroJSON struct {
-	Name        *string   `json:"name"`
-	Role        *string   `json:"role"`
-	Role2       *string   `json:"role2"`
-	Tier        *string   `json:"tier"`
-	Lanes       *[]string `json:"lanes"`
-	CropX       *float64  `json:"cropX"`
-	CropY       *float64  `json:"cropY"`
-	ImageURL    string    `json:"imageUrl"`
-	PortraitURL string    `json:"portraitUrl"`
+	Name        *string               `json:"name"`
+	Role        *string               `json:"role"`
+	Role2       *string               `json:"role2"`
+	Tier        *string               `json:"tier"`
+	Lanes       *[]string             `json:"lanes"`
+	CropX       *float64              `json:"cropX"`
+	CropY       *float64              `json:"cropY"`
+	Crops       map[string]draft.Crop `json:"crops"`
+	ImageURL    string                `json:"imageUrl"`
+	PortraitURL string                `json:"portraitUrl"`
+}
+
+// applyHeroCrops accepts per-usage crop updates. Only the three known usages
+// (loading, pick, ban) are stored; zoom is clamped to [1.0, 2.5]. When a
+// legacy cropX/cropY was sent in the same request, usages that were not
+// explicitly present in the map follow those values.
+func applyHeroCrops(h *draft.Hero, in map[string]draft.Crop, legacy bool) {
+	if h.Crops == nil {
+		h.Crops = map[string]draft.Crop{}
+	}
+	for _, usage := range []string{"loading", "pick", "ban"} {
+		c, ok := in[usage]
+		if !ok {
+			if legacy {
+				c = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+			} else if cur, exists := h.Crops[usage]; exists {
+				c = cur
+			} else {
+				c = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+			}
+		}
+		if c.X < 0 {
+			c.X = 0
+		} else if c.X > 100 {
+			c.X = 100
+		}
+		if c.Y < 0 {
+			c.Y = 0
+		} else if c.Y > 100 {
+			c.Y = 100
+		}
+		if c.Zoom == 0 {
+			c.Zoom = 1.0
+		}
+		if c.Zoom < 1.0 {
+			c.Zoom = 1.0
+		} else if c.Zoom > 2.5 {
+			c.Zoom = 2.5
+		}
+		h.Crops[usage] = c
+	}
 }
 
 func splitLanes(v string) []string {
@@ -739,30 +866,34 @@ func (s *Server) handleHeroUpsert(w http.ResponseWriter, r *http.Request, id int
 		} else if !update {
 			h.CropY = 50
 		}
+		if val, ok := v["crops"]; ok && strings.TrimSpace(val) != "" {
+			var crops map[string]draft.Crop
+			if err := json.Unmarshal([]byte(val), &crops); err == nil {
+				applyHeroCrops(&h, crops, false)
+			}
+		}
 		imageURL := strings.TrimSpace(v["imageUrl"])
 		portraitURL := strings.TrimSpace(v["imageUrlPortrait"])
 		if f.hasFile {
-			url, err := s.svc.SaveImageBytes(f.file, KindHeroAvatar)
+			avatar, portrait, err := s.svc.SaveHeroImageBytes(f.file)
 			if err != nil {
 				writeServiceError(w, err, s.log)
 				return
 			}
-			h.Avatar = url
-			if h.Portrait == "" || h.Portrait == h.Img {
-				// The first upload doubles as the portrait unless a
-				// portrait file is provided below.
-				h.Portrait = url
-			}
+			h.Avatar = avatar
+			h.Portrait = portrait
+			h.PortraitKind = draft.PortraitKindManual
+			h.PortraitMissing = false
 		} else if imageURL != "" {
-			url, err := s.svc.ImportImageURL(r.Context(), imageURL, KindHeroAvatar)
+			avatar, portrait, err := s.svc.ImportHeroImageURL(r.Context(), imageURL)
 			if err != nil {
 				writeServiceError(w, err, s.log)
 				return
 			}
-			h.Avatar = url
-			if h.Portrait == "" || h.Portrait == h.Img {
-				h.Portrait = url
-			}
+			h.Avatar = avatar
+			h.Portrait = portrait
+			h.PortraitKind = draft.PortraitKindManual
+			h.PortraitMissing = false
 		}
 		if pf, ph, perr := r.FormFile("portrait"); perr == nil {
 			defer pf.Close()
@@ -823,13 +954,20 @@ func (s *Server) handleHeroUpsert(w http.ResponseWriter, r *http.Request, id int
 		} else if !update {
 			h.CropY = 50
 		}
+		if in.Crops != nil {
+			applyHeroCrops(&h, in.Crops, in.CropX != nil || in.CropY != nil)
+		}
 		if strings.TrimSpace(in.ImageURL) != "" {
-			url, err := s.svc.ImportImageURL(r.Context(), in.ImageURL, KindHeroAvatar)
+			avatar, portrait, err := s.svc.ImportHeroImageURL(r.Context(), in.ImageURL)
 			if err != nil {
 				writeServiceError(w, err, s.log)
 				return
 			}
-			h.Avatar = url
+			h.Avatar = avatar
+			h.Portrait = portrait
+			h.PortraitKind = draft.PortraitKindManual
+			h.PortraitMissing = false
+			h.Img = avatar
 		}
 		if strings.TrimSpace(in.PortraitURL) != "" {
 			url, err := s.svc.ImportImageURL(r.Context(), in.PortraitURL, KindHeroPortrait)
@@ -838,6 +976,8 @@ func (s *Server) handleHeroUpsert(w http.ResponseWriter, r *http.Request, id int
 				return
 			}
 			h.Portrait = url
+			h.PortraitKind = draft.PortraitKindManual
+			h.PortraitMissing = false
 		}
 	}
 

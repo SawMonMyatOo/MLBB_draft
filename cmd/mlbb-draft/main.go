@@ -262,7 +262,8 @@ func cmdImportHeroes(args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		sum, err := importer.FetchPortraits(ctx, importer.PortraitFetchOptions{
-			DataDir: *data, Force: *force, DryRun: *dryRun, OverwriteEdits: *force,
+			DataDir: *data, FandomURL: api.HeroSourceConfigFromEnv().FandomBaseURL,
+			Force: *force, DryRun: *dryRun, OverwriteEdits: *force,
 			Logf: func(format string, a ...any) { fmt.Fprintf(stdout, format+"\n", a...) },
 		})
 		if err != nil {
@@ -336,6 +337,13 @@ func importHeroesSource(kind herosource.SourceKind, dataDir string, dryRun, forc
 	if n == 0 && u == 0 {
 		fmt.Fprintln(stdout, "hero roster already up to date")
 		return 0
+	}
+	// Metadata may come from either source, but hero images are always
+	// resolved from the MLBB Fandom wiki.
+	if images {
+		for _, w := range api.EnrichDiffWithFandomImages(ctx, api.HeroSourceConfigFromEnv(), &diff) {
+			fmt.Fprintln(stdout, "warning:", w)
+		}
 	}
 	pipe := assets.New(st.AssetsDir(), 0).WithKeepOriginals(assets.KeepOriginals())
 	resolve := func(url, imgKind string) (string, error) {

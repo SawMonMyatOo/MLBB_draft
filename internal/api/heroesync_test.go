@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -117,6 +118,44 @@ func TestHeroSyncDiffImportAndEditedProtection(t *testing.T) {
 					t.Errorf("x-appid/x-actid = %q/%q", got, header.Get("x-appid"))
 				}
 				return feed, nil
+			}
+			// Hero images are resolved from the Fandom wiki only, even when
+			// the metadata diff came from the official feed. Serve the two
+			// new heroes' canonical portraits and wiki-list icons.
+			if strings.Contains(rawURL, "mobile-legends.fandom.com") {
+				u, _ := url.Parse(rawURL)
+				q := u.Query()
+				names := []string{"Test Nova", "Test Quill"}
+				if q.Get("action") == "parse" {
+					rows := ""
+					for i, name := range names {
+						id := 9001 + i
+						rows += fmt.Sprintf(`<tr><td><img src="%s/img/%s-icon.png"/></td><td><b>%s,</b> the Test</td><td>%d</td><td>Mage</td><td>Burst</td><td>Mid Lane</td></tr>`,
+							fixture.URL, name, name, id)
+					}
+					html := `<table><tbody>` + rows + `</tbody></table>`
+					out, _ := json.Marshal(map[string]any{"parse": map[string]any{"title": "List of heroes", "text": html}})
+					return out, nil
+				}
+				if q.Get("prop") == "pageimages" {
+					pages := []map[string]any{}
+					for _, name := range strings.Split(q.Get("titles"), "|") {
+						if name == "Test Nova" || name == "Test Quill" {
+							id := 9001
+							if name == "Test Quill" {
+								id = 9002
+							}
+							pages = append(pages, map[string]any{
+								"title":     name,
+								"pageimage": fmt.Sprintf("Hero%d-portrait.png", id),
+								"original":  map[string]any{"source": fmt.Sprintf("%s/img/%s-portrait.png", fixture.URL, name)},
+							})
+						}
+					}
+					out, _ := json.Marshal(map[string]any{"query": map[string]any{"pages": pages}})
+					return out, nil
+				}
+				return []byte(`{"query":{"pages":[]}}`), nil
 			}
 			resp, err := netClient.Do(ctx, netfetch.Request{Method: method, URL: rawURL, Body: body})
 			if err != nil {

@@ -144,6 +144,19 @@ func normalizeHeroImages(h *draft.Hero) {
 	} else {
 		h.PortraitMissing = false
 	}
+	// Migrate legacy single crop into per-usage crops.
+	if h.Crops == nil {
+		h.Crops = map[string]draft.Crop{}
+	}
+	if _, ok := h.Crops["loading"]; !ok {
+		h.Crops["loading"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
+	if _, ok := h.Crops["pick"]; !ok {
+		h.Crops["pick"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
+	if _, ok := h.Crops["ban"]; !ok {
+		h.Crops["ban"] = draft.Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
 	if h.Avatar == "" && h.Portrait != "" {
 		h.Avatar = h.Portrait
 		h.Img = h.Avatar

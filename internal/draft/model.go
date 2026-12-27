@@ -36,8 +36,9 @@ const (
 //
 // Two image variants are kept: Avatar (small square icon for the admin grid,
 // ban slots and the lock dialog) and Portrait (large art for pick slots and
-// the loading screen). Both honor CropX/CropY via CSS object-position. Img is
-// the legacy single image and always mirrors Avatar when empty.
+// the loading screen). Crops are per-usage focus points for rendition
+// generation. Img is the legacy single image and always mirrors Avatar when
+// empty.
 type Hero struct {
 	ID       int      `json:"id"`
 	LegacyID string   `json:"legacyId,omitempty"`
@@ -55,11 +56,21 @@ type Hero struct {
 	PortraitKind string `json:"portraitKind,omitempty"`
 	// PortraitMissing is true when no portrait art exists yet.
 	PortraitMissing bool `json:"portraitMissing,omitempty"`
+	// PortraitResolution is the stored size of the portrait (w × h px).
+	PortraitResolution *ImageSize `json:"portraitResolution,omitempty"`
+	// LowRes is true when the stored portrait is below 600 px on the short
+	// side; overlays should flag it rather than hiding it silently.
+	LowRes bool `json:"lowRes,omitempty"`
 	// Img is kept for older clients and for the admin editor; it is
 	// normalized to Avatar on load and by validateHero.
-	Img   string  `json:"img"`
-	CropX float64 `json:"cropX"`
-	CropY float64 `json:"cropY"`
+	Img string `json:"img"`
+	// CropX/CropY are the legacy single crop, kept for backward compat. New
+	// code uses Crops[usage] for per-usage focus points (loading, pick, ban).
+	CropX float64 `json:"cropX,omitempty"`
+	CropY float64 `json:"cropY,omitempty"`
+	// Crops maps usage ("loading", "pick", "ban") to a focus point
+	// (x, y in 0..100, zoom ≥ 1.0) used by the rendition endpoint.
+	Crops map[string]Crop `json:"crops,omitempty"`
 	// Info carries source extras (specialties, relations, difficulty…)
 	// shown read-only on the hero editor.
 	Info map[string]any `json:"info,omitempty"`
@@ -73,6 +84,36 @@ type Hero struct {
 	// RemoteID is the id used by the hero source ("official:133" or
 	// "fandom:Miya"), so re-syncs match heroes even after a rename.
 	RemoteID string `json:"remoteId,omitempty"`
+}
+
+// Crop is a per-usage focus point for rendition generation.
+type Crop struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Zoom float64 `json:"zoom"`
+}
+
+// ImageSize is a width × height in pixels.
+type ImageSize struct {
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
+// DefaultCrop is the centre-focus crop used when no per-usage crop is set.
+var DefaultCrop = Crop{X: 50, Y: 50, Zoom: 1.0}
+
+// CropFor returns the per-usage crop for the hero, falling back to the legacy
+// cropX/cropY and then to the default centre focus.
+func (h Hero) CropFor(usage string) Crop {
+	if h.Crops != nil {
+		if c, ok := h.Crops[usage]; ok {
+			return c
+		}
+	}
+	if h.CropX != 0 || h.CropY != 0 {
+		return Crop{X: h.CropX, Y: h.CropY, Zoom: 1.0}
+	}
+	return DefaultCrop
 }
 
 // Portrait kind constants.
@@ -251,6 +292,20 @@ type Settings struct {
 	ResetRoleChipAfterLock    bool `json:"resetRoleChipAfterLock"`
 	AutoHideHeadsSec          int  `json:"autoHideHeadsSec"`
 	AutoShowHeadsOnGameChange bool `json:"autoShowHeadsOnGameChange"`
+	// Seventh follow-up settings.
+	ShowLaneIcon          bool   `json:"showLaneIcon"`
+	RoleIconsJSON         string `json:"roleIcons,omitempty"`         // JSON map of role name -> media id/URL (operator uploaded)
+	RoleIconsImportedJSON string `json:"roleIconsImported,omitempty"` // JSON map auto-discovered from the official site
+	LoadingLayout         string `json:"loadingLayout,omitempty"`     // "split"|"overlay"|"tall"
+	LoadingRoleLabel      bool   `json:"loadingRoleLabel,omitempty"`
+	LoadingFit            string `json:"loadingFit,omitempty"`      // "cover"|"contain-top"
+	LoadingHeroZone       int    `json:"loadingHeroZone,omitempty"` // hero zone height % (0 = layout default)
+	LoadingPlayer         string `json:"loadingPlayer,omitempty"`   // "overlay"|"below"|"off"
+	LoadingGap            int    `json:"loadingGap,omitempty"`      // card gap px (0 = default 8)
+	LoadingMargin         int    `json:"loadingMargin,omitempty"`   // side margin px (0 = default 48)
+	LoadingNameSize       int    `json:"loadingNameSize,omitempty"` // player name px (0 = default 30, min 16)
+	RenditionSizesJSON    string `json:"renditionSizes,omitempty"`  // JSON map usage -> {w,h} (empty = defaults)
+	RoleIconsNote         string `json:"roleIconsNote,omitempty"`
 }
 
 type Tournament struct {
@@ -323,7 +378,114 @@ type State struct {
 	Settings   Settings   `json:"settings"`
 	Tournament Tournament `json:"tournament"`
 	Lineups    []Lineup   `json:"lineups,omitempty"`
+	Screen     *Screen    `json:"screen,omitempty"`
 	UpdatedAt  int64      `json:"updatedAt"`
+}
+
+// Screen is the pre-show/break/ending screen state. Kept as a pointer so
+// legacy states without it remain valid (nil = defaults applied on read).
+type Screen struct {
+	Mode      string    `json:"mode"`   // starting|break|next|ending|""
+	Locked    bool      `json:"locked"` // when true, /screen/<mode> routes ignore live changes
+	Countdown Countdown `json:"countdown"`
+	// Per-mode content (headline, sub-text, block toggles…).
+	Content    map[string]ScreenContent `json:"content,omitempty"`
+	Presets    []CountdownPreset        `json:"presets,omitempty"`
+	Schedule   []ScheduleItem           `json:"schedule,omitempty"`
+	Ticker     []string                 `json:"ticker,omitempty"`
+	Socials    []SocialEntry            `json:"socials,omitempty"`
+	Background ScreenBackground         `json:"background,omitempty"`
+	Music      ScreenMusic              `json:"music,omitempty"`
+}
+
+type ScreenContent struct {
+	Headline       string `json:"headline,omitempty"`
+	SubText        string `json:"subText,omitempty"`
+	ShowHeader     bool   `json:"showHeader"`
+	ShowUpNext     bool   `json:"showUpNext"`
+	ShowSchedule   bool   `json:"showSchedule"`
+	ShowCasters    bool   `json:"showCasters"`
+	ShowSponsors   bool   `json:"showSponsors"`
+	ShowSocials    bool   `json:"showSocials"`
+	ShowTicker     bool   `json:"showTicker"`
+	CountdownStyle string `json:"countdownStyle,omitempty"` // digits|digits-bar|digits-ring
+	LiveInLabel    string `json:"liveInLabel,omitempty"`
+	UpNextSource   string `json:"upNextSource,omitempty"` // teams|schedule
+	OnZeroText     string `json:"onZeroText,omitempty"`
+	OnZeroHoldSec  int    `json:"onZeroHoldSec,omitempty"`
+	OnZeroAfter    string `json:"onZeroAfter,omitempty"` // hold|fadeOut|none
+	OnZeroSound    string `json:"onZeroSound,omitempty"`
+	OnZeroObsScene string `json:"onZeroObsScene,omitempty"`
+	ShowPause      bool   `json:"showPause,omitempty"`
+	TickerSpeed    int    `json:"tickerSpeed,omitempty"` // px/sec, default 90
+	ShowCountdown  bool   `json:"showCountdown"`
+	ShowHeadline   bool   `json:"showHeadline"`
+	ShowLast10     bool   `json:"showLast10"`
+}
+
+type Countdown struct {
+	Status      string       `json:"status"` // idle|running|paused|done
+	Kind        string       `json:"kind"`   // duration|target
+	DurationMs  int64        `json:"durationMs"`
+	EndsAtMs    int64        `json:"endsAtMs"`
+	RemainingMs int64        `json:"remainingMs"`
+	Label       string       `json:"label,omitempty"`
+	OnZero      ScreenOnZero `json:"onZero"`
+}
+
+// ScreenOnZero is what the /screen page shows when the countdown reaches zero.
+type ScreenOnZero struct {
+	Text     string `json:"text,omitempty"`
+	HoldSec  int    `json:"holdSec,omitempty"`
+	After    string `json:"after,omitempty"` // hold|fadeOut|none
+	Sound    string `json:"sound,omitempty"`
+	ObsScene string `json:"obsScene,omitempty"`
+}
+
+type CountdownPreset struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	DurationMs int64  `json:"durationMs"`
+	Time       string `json:"time,omitempty"`
+	Date       string `json:"date,omitempty"`
+	TZ         string `json:"tz,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
+type ScheduleItem struct {
+	ID      string `json:"id"`
+	Time    string `json:"time,omitempty"`    // free text (e.g. "19:30")
+	SortKey string `json:"sortKey,omitempty"` // sortable value
+	TeamA   string `json:"teamA,omitempty"`
+	TeamB   string `json:"teamB,omitempty"`
+	LogoA   string `json:"logoA,omitempty"`
+	LogoB   string `json:"logoB,omitempty"`
+	Stage   string `json:"stage,omitempty"`
+	Status  string `json:"status,omitempty"` // upcoming|live|done
+}
+
+type SocialEntry struct {
+	ID     string `json:"id"`
+	Icon   string `json:"icon,omitempty"` // facebook|tiktok|youtube|instagram|x|discord
+	Handle string `json:"handle,omitempty"`
+}
+
+type ScreenBackground struct {
+	Kind         string `json:"kind,omitempty"` // none|gradient|image|video
+	MediaID      string `json:"mediaId,omitempty"`
+	Overlay      int    `json:"overlay"` // 0-100 darkness overlay
+	ReduceMotion bool   `json:"reduceMotion,omitempty"`
+}
+
+type ScreenMusic struct {
+	Enabled    bool   `json:"enabled"`
+	MediaID    string `json:"mediaId,omitempty"`
+	Volume     int    `json:"volume"` // 0-100
+	Loop       bool   `json:"loop"`
+	FadeInSec  int    `json:"fadeInSec"`
+	FadeOutSec int    `json:"fadeOutSec"`
 }
 
 func (s State) Clone() State {
@@ -333,6 +495,29 @@ func (s State) Clone() State {
 	c.Draft.Picks = cloneLocks(s.Draft.Picks)
 	c.Draft.History = append([]HistoryEntry(nil), s.Draft.History...)
 	c.Lineups = append([]Lineup(nil), s.Lineups...)
+	if s.Screen != nil {
+		sc := *s.Screen
+		c.Screen = &sc
+		if sc.Content != nil {
+			old := sc.Content
+			c.Screen.Content = make(map[string]ScreenContent, len(old))
+			for k, v := range old {
+				c.Screen.Content[k] = v
+			}
+		}
+		if sc.Presets != nil {
+			c.Screen.Presets = append([]CountdownPreset(nil), sc.Presets...)
+		}
+		if sc.Schedule != nil {
+			c.Screen.Schedule = append([]ScheduleItem(nil), sc.Schedule...)
+		}
+		if sc.Ticker != nil {
+			c.Screen.Ticker = append([]string(nil), sc.Ticker...)
+		}
+		if sc.Socials != nil {
+			c.Screen.Socials = append([]SocialEntry(nil), sc.Socials...)
+		}
+	}
 	if s.Draft.OT != nil {
 		c.Draft.OT = make(map[string]int64, len(s.Draft.OT))
 		for k, v := range s.Draft.OT {

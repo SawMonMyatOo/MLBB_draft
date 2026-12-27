@@ -69,6 +69,7 @@ var mediaFolderDefaults = []MediaFolder{
 	{ID: "sponsors", Name: "Sponsors", System: true},
 	{ID: "frames", Name: "Frames", System: true},
 	{ID: "fonts", Name: "Fonts", System: true},
+	{ID: "roles", Name: "Roles", System: true},
 	{ID: "misc", Name: "Misc", System: true},
 }
 
@@ -265,6 +266,8 @@ func mediaKindForFolder(folderID string) assets.Kind {
 		return assets.KindCasterPhoto
 	case "sponsors":
 		return assets.KindSponsorLogo
+	case "roles":
+		return assets.KindIcon
 	}
 	return assets.KindBrandLogo
 }

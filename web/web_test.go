@@ -11,9 +11,10 @@ import (
 // referenced local scripts) for the OBS overlays. The frame overlay is a full
 // profile renderer (shapes, gradients, score pips, player heads, casters,
 // tokens), so it has its own larger budget; the display overlay's optional
-// frame-trim sync adds a small amount over the original 40 KB budget.
+// frame-trim sync and the optional lane-icon loader add a small amount over
+// the original 40 KB budget.
 const (
-	maxOverlayJS      = 42 * 1024
+	maxOverlayJS      = 44 * 1024
 	maxFrameOverlayJS = 68 * 1024
 )
 
@@ -381,6 +382,7 @@ func TestStoreContract(t *testing.T) {
 		"isSafeUrl",
 		"DraftKit",
 		"Audio",
+		"(assets|static|seed|screen-media|media)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("store.js is missing expected contract piece %q", want)
@@ -772,6 +774,14 @@ func TestControlPageSelfHostedAndSafe(t *testing.T) {
 		`id="ctlLineupMode"`,
 		`id="ctlLineupApply"`,
 		`PREVIEW VS IN-GAME`,
+		`id="ctlScrStarting"`,
+		`id="ctlScrBreak"`,
+		`id="ctlScrNext"`,
+		`id="ctlScrEnding"`,
+		`id="ctlScrStatus"`,
+		`id="ctlScrDuration"`,
+		`id="ctlScrSetDuration"`,
+		`href="/screen"`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("control.html is missing %q", want)
@@ -822,6 +832,7 @@ func TestControlPageSelfHostedAndSafe(t *testing.T) {
 	for _, want := range []string{
 		"/api/frame/heads", "/api/frame/heads/toggle", "/api/lineup/", "/by-heroes",
 		"/copy-previous", "/api/settings", "HIDDEN ON AIR", "mlbb-draft.hotkeys", "Alt+1", "Alt+H",
+		"/api/screen/mode", "/api/screen/countdown/set", "/api/screen/countdown/add", "/api/screen/presets/",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("control.js is missing expected hook %q", want)

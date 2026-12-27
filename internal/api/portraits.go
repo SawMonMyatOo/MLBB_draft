@@ -41,6 +41,7 @@ func (s *Service) StartPortraitFetch(req PortraitFetchRequest) (string, error) {
 	s.portraitMu.Unlock()
 	opts := importer.PortraitFetchOptions{
 		DataDir:        s.st.Dir(),
+		FandomURL:      s.sources.FandomBaseURL,
 		OnlyMissing:    scope == "missing",
 		Force:          req.Force,
 		OverwriteEdits: req.OverwriteEdits,
@@ -55,7 +56,7 @@ func (s *Service) StartPortraitFetch(req PortraitFetchRequest) (string, error) {
 			s.portraitRunning = false
 			s.portraitMu.Unlock()
 		}()
-		update(jobs.Progress{Message: "Fetching hero portraits…"})
+		update(jobs.Progress{Message: "Fetching Fandom hero portraits…"})
 		opts.Logf = func(format string, args ...any) {
 			update(jobs.Progress{Message: fmt.Sprintf(format, args...)})
 		}

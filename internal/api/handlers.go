@@ -172,6 +172,7 @@ type settingsPatch struct {
 	ShowTimer                 *bool `json:"showTimer"`
 	ShowActionLabel           *bool `json:"showActionLabel"`
 	ShowTournamentBar         *bool `json:"showTournamentBar"`
+	ChevronTowardCenter       *bool `json:"chevronTowardCenter"`
 	ShowScores                *bool `json:"showScores"`
 	ShowPauseIndicator        *bool `json:"showPauseIndicator"`
 	ShowHeroBadge             *bool `json:"showHeroBadge"`
@@ -229,6 +230,7 @@ func (p settingsPatch) apply(st *draft.Settings) {
 	setBool(&st.ShowTimer, p.ShowTimer)
 	setBool(&st.ShowActionLabel, p.ShowActionLabel)
 	setBool(&st.ShowTournamentBar, p.ShowTournamentBar)
+	setBool(&st.ChevronTowardCenter, p.ChevronTowardCenter)
 	setBool(&st.ShowScores, p.ShowScores)
 	setBool(&st.ShowPauseIndicator, p.ShowPauseIndicator)
 	setBool(&st.ShowHeroBadge, p.ShowHeroBadge)

@@ -58,20 +58,20 @@ func FindLineup(ls []Lineup, teamID string, gameNo int) (Lineup, bool) {
 }
 
 // CurrentLineup returns the lineup for the side's current team and game. When
-// none is stored it returns the default Draft order lineup.
+// none is stored it returns the default Custom order lineup.
 func CurrentLineup(st State, side string) Lineup {
 	teamID := TeamIDForSide(st, side)
 	gameNo := st.Tournament.GameNumber()
 	if l, ok := FindLineup(st.Lineups, teamID, gameNo); ok {
 		if l.Mode == "" {
-			l.Mode = LineupDraft
+			l.Mode = LineupCustom
 		}
 		if !IsValidOrder(l.Order) {
 			l.Order = DefaultOrder()
 		}
 		return l
 	}
-	return Lineup{TeamID: teamID, GameNo: gameNo, Mode: LineupDraft, Order: DefaultOrder()}
+	return Lineup{TeamID: teamID, GameNo: gameNo, Mode: LineupCustom, Order: DefaultOrder()}
 }
 
 // LaneIndex maps a player role/lane label to the canonical lane order

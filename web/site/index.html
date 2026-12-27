@@ -802,7 +802,8 @@
           <p class="hint">The ZIP should contain files named <code>exp.png</code>, <code>jungle.png</code>,
             <code>mid.png</code>, <code>gold.png</code>, <code>roam.png</code> and optionally
             <code>tank.png</code>, <code>fighter.png</code>, <code>assassin.png</code>, <code>mage.png</code>,
-            <code>marksman.png</code>, <code>support.png</code> (SVG is sanitized and kept).</p>
+            <code>marksman.png</code>, <code>support.png</code> (SVG is sanitized and kept). You can also upload a
+            replacement file on an individual role row; it is saved to the Roles media folder and applied immediately.</p>
           <div id="roleIconList" class="role-icon-list"></div>
           <div class="hint" id="roleIconsNote"></div>
         </div>
@@ -1005,17 +1006,17 @@
             <span class="muted small" id="lineupStatus">—</span>
           </div>
           <p class="hint">Each row pairs a player with the hero they picked. Lineups follow the TEAM through Swap
-            Sides; Draft order is the default. “By in-game heroes” uses only that team's five locked picks, and the
+            Sides; Custom drag is the default. “By in-game heroes” uses only that team's five locked picks, and the
             server derives the row order.</p>
           <div class="filter-bar">
             <button class="btn btn-ghost btn-sm lineup-side-btn" id="btnLineupBlue" type="button">Blue lineup</button>
             <button class="btn btn-ghost btn-sm lineup-side-btn" id="btnLineupRed" type="button">Red lineup</button>
             <label class="field inline-field"><span class="lbl">Mode</span>
               <select class="inp inp-sm" id="lineupMode" aria-label="Lineup mode">
+                <option value="custom">Custom drag</option>
                 <option value="draft">Draft order</option>
                 <option value="player">Player number</option>
                 <option value="lane">Lane order (EXP/Jungle/Mid/Gold/Roam)</option>
-                <option value="custom">Custom drag</option>
                 <option value="heroes">By in-game heroes</option>
               </select></label>
             <label class="check"><input id="lineupKeepOrder" type="checkbox"><span>Keep lineup order</span></label>

@@ -4566,6 +4566,12 @@ button,
   opacity: .45;
 }
 
+.lineup-btns {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+
 .lineup-grip {
   color: var(--dim);
   cursor: grab;

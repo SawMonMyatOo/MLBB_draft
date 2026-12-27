@@ -42,7 +42,7 @@
 
   var portraitJob = { id: '', timer: 0, busy: false };
   var portraitSelected = {};
-  var lineupUi = { side: 'blue', draft: null, dragFrom: -1, busy: false };
+  var lineupUi = { side: 'blue', draft: null, dragFrom: -1, busy: false, mode: 'custom' };
   var headsLive = { visible: { blue: false, red: false }, loaded: false };
   var contrastState = { total: 0, pass: 0, fail: 0, warnings: [], report: [], coverWarnings: [], rev: 0 };
   var HOTKEY_KEY = 'mlbb-draft.hotkeys';
@@ -5580,6 +5580,18 @@ function openSyncModal() {
     return false;
   }
 
+  // Lineup row move via Alt+↑ / Alt+↓
+  function onLineupRowKey(ev) {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      var row = ev.target && ev.target.closest ? ev.target.closest('.lineup-row') : null;
+      if (!row) return;
+      var rowIdx = Number(row.getAttribute('data-row'));
+      if (ev.key === 'ArrowUp') { ev.preventDefault(); moveRow(lineupUi.side, rowIdx, -1); }
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); moveRow(lineupUi.side, rowIdx, 1); }
+    }
+  }
+  window.addEventListener('keydown', onLineupRowKey);
+
   // ---------------------------------------------------------------------
   // Lineup panel (admin Frame -> Player heads)
   // ---------------------------------------------------------------------
@@ -5626,7 +5638,7 @@ function openSyncModal() {
     for (var i = 0; i < list.length; i++) {
       if (list[i] && list[i].teamId === tid && Number(list[i].gameNo) === gameNo) return list[i];
     }
-    return { teamId: tid, gameNo: gameNo, mode: 'draft', order: [0, 1, 2, 3, 4] };
+    return { teamId: tid, gameNo: gameNo, mode: 'custom', order: [0, 1, 2, 3, 4] };
   }
 
   function lineupPickFor(st, side, pi) {
@@ -5666,7 +5678,8 @@ function openSyncModal() {
   function lineupKey(st, side, rec) {
     var picks = ((st.draft && st.draft.picks && st.draft.picks[side]) || []);
     var sig = picks.map(function (l) { return l ? (l.slot + ':' + l.playerIndex + ':' + (l.heroId || 0)) : ''; }).join(',');
-    return side + '|' + rec.teamId + '|' + rec.gameNo + '|' + (rec.mode || 'draft') + '|' + sig;
+    return side + '|' + rec.teamId + '|' + rec.gameNo + '|' + (rec.mode || 'custom') + '|' +
+      JSON.stringify(rec.order || []) + '|' + JSON.stringify(rec.heroes || []) + '|' + sig;
   }
 
   function lineupSidePickedHeroes(st, side) {
@@ -5692,7 +5705,7 @@ function openSyncModal() {
     if (lineupUi.key !== key || !lineupUi.draft) {
       lineupUi.key = key;
       lineupUi.draft = lineupEffective(st, side, rec);
-      lineupUi.mode = rec.mode || 'draft';
+      lineupUi.mode = rec.mode || 'custom';
       var picked = lineupSidePickedHeroes(st, side);
       lineupUi.heroOrder = picked.map(function (l) { return Number(l.heroId); });
       while (lineupUi.heroOrder.length < 5) lineupUi.heroOrder.push(0);
@@ -5736,8 +5749,24 @@ function openSyncModal() {
         if (canDrag) elRow.setAttribute('draggable', 'true');
         if (hiddenOnAir) elRow.classList.add('ghost-on-air');
         elRow.setAttribute('data-pi', String(pi));
+        elRow.setAttribute('data-row', String(rowIdx));
         elRow.appendChild(el('span', 'lineup-grip', canDrag ? '⋮⋮' : '·'));
         elRow.appendChild(el('span', 'lineup-num', String(rowIdx + 1)));
+        // Up/Down buttons for reordering.
+        var btns = el('div', 'lineup-btns');
+        var upBtn = el('button', 'btn btn-link btn-sm', '↑');
+        upBtn.setAttribute('aria-label', 'Move player up');
+        upBtn.title = 'Move player up (Alt+↑)';
+        upBtn.disabled = rowIdx === 0;
+        upBtn.addEventListener('click', function (ev) { ev.preventDefault(); moveRow(side, rowIdx, -1); });
+        var downBtn = el('button', 'btn btn-link btn-sm', '↓');
+        downBtn.setAttribute('aria-label', 'Move player down');
+        downBtn.title = 'Move player down (Alt+↓)';
+        downBtn.disabled = rowIdx === 4;
+        downBtn.addEventListener('click', function (ev) { ev.preventDefault(); moveRow(side, rowIdx, 1); });
+        btns.appendChild(upBtn);
+        btns.appendChild(downBtn);
+        elRow.appendChild(btns);
         var head = el('div', 'lineup-head');
         mountThumb(head, p.headImg || p.img || '', '50% 20%', initialsOf(p.name, '?'), 'thumb-fb');
         // Admin preview always shows the picked-hero badge (even when off on air).
@@ -5791,6 +5820,32 @@ function openSyncModal() {
         host.appendChild(elRow);
       })(row);
     }
+  }
+
+  function moveRow(side, from, delta) {
+    if (lineupUi.busy) return;
+    lineupUi.busy = true;
+    var to = from + delta;
+    if (to < 0 || to > 4) { lineupUi.busy = false; return; }
+    api('POST', '/api/lineup/' + side + '/move', {
+      from: from, to: to, expectedRev: Number(store.state.revision) || 0
+    }).then(function (res) {
+      lineupUi.busy = false;
+      if (res && res.order) {
+        // Update local draft order from the server's returned order.
+        lineupUi.draft = res.order.map(function (v) { return Number(v); });
+        lineupUi.mode = 'custom';
+        if (store && store.state) renderLineup(store.state);
+        // Show "Saved" feedback.
+        toast('Lineup reordered', 'ok');
+      }
+    }).catch(function (err) {
+      lineupUi.busy = false;
+      var msg = err && err.code === 'STALE_LINEUP' ? 'STALE_LINEUP: reload and retry.' :
+        err && err.code === 'INVALID_ORDER' ? 'INVALID_ORDER: choose valid rows.' :
+          err && err.message ? err.message : 'Request failed';
+      toast(msg, 'warn');
+    });
   }
 
   function renderLineupByHeroes(st, side, host, hiddenOnAir) {
@@ -5860,13 +5915,32 @@ function openSyncModal() {
         return;
       }
       p = api('POST', '/api/lineup/' + side + '/by-heroes', { heroIds: ids });
+    } else if (mode === 'custom') {
+      p = api('PUT', '/api/lineup/' + side, { mode: 'custom', order: (lineupUi.draft || []).map(function (v) { return Number(v); }) });
     } else {
+      // Preset modes: compute the order and write it into custom, then stay custom.
       var body = { mode: mode };
-      if (mode === 'custom') body.order = (lineupUi.draft || []).map(function (v) { return Number(v); });
-      p = api('PUT', '/api/lineup/' + side, body);
+      if (mode === 'draft') body.order = lineupDraftOrder(store.state, side);
+      else if (mode === 'player') body.order = [0, 1, 2, 3, 4];
+      else if (mode === 'lane') body.order = lineupLaneOrder(store.state, side);
+      else if (mode === 'heroes') {
+        var ids = (lineupUi.heroOrder || []).map(function (v) { return Number(v) || 0; });
+        if (ids.length !== 5 || ids.some(function (v) { return !v; })) {
+          lineupUi.busy = false; setBusy(btn, false);
+          toast('Choose the team’s five picked heroes in row order first.', 'warn');
+          return;
+        }
+        p = api('POST', '/api/lineup/' + side + '/by-heroes', { heroIds: ids });
+      } else {
+        p = null;
+      }
+      if (p) {
+        p = api('PUT', '/api/lineup/' + side, body);
+      }
     }
     p.then(function (res) {
       lineupUi.key = null;
+      lineupUi.mode = 'custom'; // after apply, always stay in custom so it’s editable
       toast('Lineup updated', 'ok');
       return waitRevision(res && res.revision).then(function () {
         if (store && store.state) { renderLineup(store.state); }
@@ -5874,8 +5948,8 @@ function openSyncModal() {
     }).catch(function (err) {
       var msg = err && err.code === 'HERO_NOT_PICKED' ? 'HERO_NOT_PICKED: that hero was not picked by this team.' :
         err && err.code === 'DRAFT_INCOMPLETE' ? 'DRAFT_INCOMPLETE: lock all five picks for this team first.' :
-          err && err.code === 'INVALID_ORDER' ? 'INVALID_ORDER: choose five distinct heroes.' : null;
-      if (msg) toast(msg, 'err'); else fail(err);
+          err && err.code === 'INVALID_ORDER' ? 'INVALID_ORDER: choose valid order.' : null;
+      if (msg) toast(msg, 'warn'); else fail(err);
     }).then(function () {
       lineupUi.busy = false;
       setBusy(btn, false);
@@ -6005,7 +6079,38 @@ function openSyncModal() {
         lineupUi.heroOrder = picked.map(function (l) { return Number(l.heroId); });
         while (lineupUi.heroOrder.length < 5) lineupUi.heroOrder.push(0);
       }
-      renderLineup(st);
+    });
+
+    // --- Reverse order and Reset to 1-5 buttons ---
+    on('btnLineupReverse', 'click', function () {
+      if (lineupUi.busy) return;
+      api('POST', '/api/lineup/' + lineupUi.side + '/reverse').then(function (res) {
+        if (res && res.order) {
+          lineupUi.draft = res.order.map(function (v) { return Number(v); });
+          lineupUi.mode = 'custom';
+          if (store && store.state) renderLineup(store.state);
+          toast('Order reversed', 'ok');
+        }
+      }).catch(function (err) {
+        var msg = err && err.code === 'STALE_LINEUP' ? 'STALE_LINEUP: reload and retry.' :
+          err && err.message ? err.message : 'Request failed';
+        toast(msg, 'warn');
+      });
+    });
+    on('btnLineupReset', 'click', function () {
+      if (lineupUi.busy) return;
+      api('POST', '/api/lineup/' + lineupUi.side + '/reset').then(function (res) {
+        if (res && res.order) {
+          lineupUi.draft = res.order.map(function (v) { return Number(v); });
+          lineupUi.mode = 'custom';
+          if (store && store.state) renderLineup(store.state);
+          toast('Order reset to 1–5', 'ok');
+        }
+      }).catch(function (err) {
+        var msg = err && err.code === 'STALE_LINEUP' ? 'STALE_LINEUP: reload and retry.' :
+          err && err.message ? err.message : 'Request failed';
+        toast(msg, 'warn');
+      });
     });
     on('btnLineupApply', 'click', applyLineup);
     on('btnLineupCopyPrev', 'click', copyPreviousLineup);
@@ -6490,6 +6595,20 @@ function openSyncModal() {
           saveRoleIcon(r.slug, sel.value, sel);
         });
         row.appendChild(sel);
+        var uploadId = 'roleIconUpload-' + r.slug;
+        var uploadLabel = el('label', 'btn btn-ghost btn-sm as-btn', 'Upload');
+        uploadLabel.setAttribute('for', uploadId);
+        uploadLabel.title = 'Upload a replacement icon for ' + (r.key || r.slug);
+        var uploadInput = el('input', 'inp file-input');
+        uploadInput.id = uploadId;
+        uploadInput.type = 'file';
+        uploadInput.hidden = true;
+        uploadInput.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
+        uploadInput.addEventListener('change', function () {
+          uploadRoleIcon(r.slug, uploadInput, uploadLabel);
+        });
+        row.appendChild(uploadLabel);
+        row.appendChild(uploadInput);
         host.appendChild(row);
       })(roles[i]);
     }
@@ -6504,7 +6623,7 @@ function openSyncModal() {
       if (r.source === 'uploaded' && r.media) map[r.slug] = r.media;
     }
     if (mediaId) map[slug] = mediaId;
-    api('PUT', '/api/role-icons', { icons: map }).then(function (res) {
+    return api('PUT', '/api/role-icons', { icons: map }).then(function (res) {
       if (res && res.view) {
         roleIconsData = res.view;
         renderRoleIcons();
@@ -6513,6 +6632,29 @@ function openSyncModal() {
     }).catch(function (err) {
       fail(err);
       loadRoleIcons();
+      throw err;
+    });
+  }
+
+  function uploadRoleIcon(slug, input, btn) {
+    var file = input.files && input.files[0];
+    if (!file || busy(btn)) return;
+    var form = new FormData();
+    form.append('file', file, file.name);
+    form.append('folder', 'roles');
+    form.append('tags', JSON.stringify(['role-icon', slug]));
+    setBusy(btn, true);
+    api('POST', '/api/media', form).then(function (res) {
+      var item = res && res.items && res.items[0];
+      if (!item || !item.id) throw new Error('The icon uploaded but the server did not return a media id.');
+      return saveRoleIcon(slug, item.id);
+    }).then(function () {
+      toast((slug.charAt(0).toUpperCase() + slug.slice(1)) + ' icon uploaded and applied', 'ok');
+    }).catch(function (err) {
+      fail(err);
+    }).then(function () {
+      input.value = '';
+      setBusy(btn, false);
     });
   }
 

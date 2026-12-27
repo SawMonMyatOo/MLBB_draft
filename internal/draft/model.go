@@ -279,9 +279,10 @@ type Settings struct {
 	HeroSortOrder   string `json:"heroSortOrder"`
 	// "Show on stream" group. Pointer-free bools default to true in
 	// normalizeSettings (they were introduced after the first state file).
-	ShowTimer         bool `json:"showTimer"`
-	ShowActionLabel   bool `json:"showActionLabel"`
-	ShowTournamentBar bool `json:"showTournamentBar"`
+	ShowTimer           bool `json:"showTimer"`
+	ShowActionLabel     bool `json:"showActionLabel"`
+	ShowTournamentBar   bool `json:"showTournamentBar"`
+	ChevronTowardCenter bool `json:"chevronTowardCenter"`
 	// ShowPauseIndicator is the one deliberate status mark allowed on
 	// stream, and it is off by default.
 	ShowPauseIndicator bool `json:"showPauseIndicator"`

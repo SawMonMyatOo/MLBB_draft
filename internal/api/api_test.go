@@ -570,12 +570,15 @@ func TestSettingsTournamentSequenceAndErrors(t *testing.T) {
 	env := newTestEnv(t, "", 5)
 	base := env.ts.URL
 
-	resp, b := doJSON(t, http.MethodPatch, base+"/api/settings", "", map[string]any{"banTimer": 12, "onTimeout": "random"})
+	resp, b := doJSON(t, http.MethodPatch, base+"/api/settings", "", map[string]any{
+		"banTimer": 12, "onTimeout": "random", "chevronTowardCenter": true,
+	})
 	if resp.StatusCode != 200 {
 		t.Fatalf("settings patch = %d %s", resp.StatusCode, b)
 	}
 	st := getState(t, env, "")
-	if st.Settings.BanTimer != 12 || st.Settings.OnTimeout != "random" || st.Settings.PickTimer != 30 {
+	if st.Settings.BanTimer != 12 || st.Settings.OnTimeout != "random" || st.Settings.PickTimer != 30 ||
+		!st.Settings.ChevronTowardCenter {
 		t.Fatalf("settings = %+v", st.Settings)
 	}
 	resp, b = doJSON(t, http.MethodPatch, base+"/api/settings", "", map[string]any{"onTimeout": "explode"})

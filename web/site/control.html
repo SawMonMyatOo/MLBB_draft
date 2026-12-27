@@ -46,17 +46,17 @@
 
     <section class="control-card" aria-labelledby="ctlLineupTitle">
       <h2 id="ctlLineupTitle">Lineup</h2>
-      <p class="hint">Compact lineup editor — row#, head, player/role, picked hero, drag handle. Changes follow the
+      <p class="hint">Compact lineup editor — row#, head, player/role, picked hero, drag handle and up/down move buttons. Changes follow the
         team through Swap Sides; “By in-game heroes” uses only this team's five locked picks.</p>
       <div class="filter-bar">
         <button class="btn btn-ghost btn-sm lineup-side-btn active" id="ctlLineupBlue" type="button">Blue</button>
         <button class="btn btn-ghost btn-sm lineup-side-btn" id="ctlLineupRed" type="button">Red</button>
         <label class="field inline-field"><span class="lbl">Mode</span>
           <select class="inp inp-sm" id="ctlLineupMode" aria-label="Lineup mode">
+            <option value="custom">Custom drag</option>
             <option value="draft">Draft order</option>
             <option value="player">Player number</option>
             <option value="lane">Lane order</option>
-            <option value="custom">Custom drag</option>
             <option value="heroes">By in-game heroes</option>
           </select></label>
         <label class="check"><input id="ctlLineupKeep" type="checkbox"><span>Keep lineup order</span></label>

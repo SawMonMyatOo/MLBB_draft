@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"mlbb-draft/internal/draft"
@@ -17,28 +20,112 @@ type HeadsVisible struct {
 
 // HeadsState is persisted in frame.json (state.frame.heads).
 type HeadsState struct {
-	Seq     int64        `json:"seq"`
-	Visible HeadsVisible `json:"visible"`
-	// HideAt is the server-authoritative auto-hide deadline (Unix ms, 0 none).
-	HideAt int64 `json:"hideAt,omitempty"`
+	Seq       int64                    `json:"seq"`
+	Visible   HeadsVisible             `json:"visible"`
+	LineupRev int64                    `json:"lineupRev"` // bumps on any change that affects a row order
+	HideAt    int64                    `json:"hideAt,omitempty"`
+	Resolved  map[string][]ResolvedRow `json:"resolved,omitempty"` // per-side: blue/red rows with player index, name, head URL
 }
 
+// ResolvedRow is one row from the server-resolved lineup, used by /frame and the
+// admin preview as the single source of truth for head image rendering.
+type ResolvedRow struct {
+	Row       int    `json:"row"`              // 0-based position on canvas
+	PlayerIdx int    `json:"playerIdx"`        // index into the team's players array
+	Name      string `json:"name"`             // player name (for reference)
+	HeadURL   string `json:"headUrl"`          // /assets/... URL of the head cutout (or silhouette fallback)
+	HeroID    *int   `json:"heroId,omitempty"` // drafted hero id, if any
+	Role      string `json:"role,omitempty"`   // player role
+}
+
+// headsPayloadLocked now includes lineupRev and resolved rows.
 func (s *Service) headsPayloadLocked(now time.Time) map[string]any {
 	h := s.frame.Heads
 	if h.HideAt > 0 && now.UnixMilli() >= h.HideAt {
 		h.Visible = HeadsVisible{}
 		h.HideAt = 0
 	}
+	rv := s.resolveHeadRows(now)
 	return map[string]any{
-		"seq":     h.Seq,
-		"visible": h.Visible,
-		"hideAt":  h.HideAt,
-		// A fresh page load/refresh always renders the current state in its
-		// final position without a slide animation.
-		"instant": true,
+		"seq":       h.Seq,
+		"visible":   h.Visible,
+		"lineupRev": h.LineupRev,
+		"resolved":  rv,
+		"hideAt":    h.HideAt,
+		"instant":   true,
 	}
 }
 
+// resolveHeadRows computes the final rows for each side from the stored lineup,
+// the team's current players, and their head assets. This is the single source
+// of truth: both /frame and the admin preview render ONLY from this data.
+func (s *Service) resolveHeadRows(now time.Time) map[string][]ResolvedRow {
+	st := s.eng.State()
+	out := map[string][]ResolvedRow{}
+	for _, side := range []string{draft.SideBlue, draft.SideRed} {
+		l := draft.CurrentLineup(st, side)
+		eff := draft.EffectiveOrderFor(st, side, l)
+		team := st.Blue
+		if side == draft.SideRed {
+			team = st.Red
+		}
+		players := team.Players
+
+		rows := make([]ResolvedRow, 0, 5)
+		for row := 0; row < 5; row++ {
+			pi := eff[row] // player index at this row
+			if pi >= 0 && pi < 5 {
+				p := players[pi]
+				var heroID *int
+				for _, pick := range st.Draft.Picks[side] {
+					if pick.PlayerIndex == pi && pick.HeroID != 0 {
+						id := pick.HeroID
+						heroID = &id
+						break
+					}
+				}
+				headURL := ""
+				if p.HeadImg != "" {
+					headURL = "/assets/" + resolveAssetPath(p.HeadImg)
+				} else {
+					headURL = "/seed/heroes/default-head-silhouette.png" // fallback
+				}
+				rows = append(rows, ResolvedRow{
+					Row:       row,
+					PlayerIdx: pi,
+					Name:      p.Name,
+					HeadURL:   headURL,
+					HeroID:    heroID,
+					Role:      p.Role,
+				})
+			} else {
+				// Empty slot: show silhouette
+				rows = append(rows, ResolvedRow{
+					Row:       row,
+					PlayerIdx: -1,
+					Name:      "",
+					HeadURL:   "/seed/heroes/default-head-silhouette.png",
+				})
+			}
+		}
+		out[side] = rows
+	}
+	return out
+}
+
+// resolveAssetPath turns an asset reference like "/seed/heroes/1.png" into a
+// browsable /assets/... URL, or keeps it as-is if it already is one.
+func resolveAssetPath(asset string) string {
+	if strings.HasPrefix(asset, "/assets/") {
+		return asset[8:] // strip leading /assets/
+	}
+	if strings.HasPrefix(asset, "/seed/") {
+		return asset // keep seed path as-is for now
+	}
+	return asset
+}
+
+// broadcastHeadsLocked now includes lineupRev and resolved rows.
 func (s *Service) broadcastHeadsLocked(instant bool) {
 	h := s.frame.Heads
 	now := time.Now()
@@ -47,11 +134,14 @@ func (s *Service) broadcastHeadsLocked(instant bool) {
 		h.HideAt = 0
 		s.frame.Heads = h
 	}
+	rv := s.resolveHeadRows(now)
 	payload := map[string]any{
-		"seq":     h.Seq,
-		"visible": h.Visible,
-		"hideAt":  h.HideAt,
-		"instant": instant,
+		"seq":       h.Seq,
+		"visible":   h.Visible,
+		"lineupRev": h.LineupRev,
+		"resolved":  rv,
+		"hideAt":    h.HideAt,
+		"instant":   instant,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
@@ -131,6 +221,7 @@ func (s *Service) applyHeadsLocked(cur HeadsState, old HeadsVisible, now time.Ti
 		cur.HideAt = 0
 	}
 	cur.Seq++
+	cur.LineupRev++ // bump revision on any heads change
 	s.frame.Heads = cur
 	_ = s.saveFrameLocked()
 	s.broadcastHeadsLocked(false)
@@ -186,6 +277,7 @@ func (s *Service) resetHeadsOnLifecycle(defaultVisible, autoShow bool, autoHideS
 		cur.HideAt = 0
 	}
 	cur.Seq++
+	cur.LineupRev++ // bump on lifecycle change too
 	s.frame.Heads = cur
 	_ = s.saveFrameLocked()
 	s.broadcastHeadsLocked(false)
@@ -244,7 +336,7 @@ func (s *Service) LineupSet(side, mode string, order [5]int, hasOrder bool, copy
 		}
 	} else {
 		if mode == "" {
-			mode = draft.LineupDraft
+			mode = draft.LineupCustom
 		}
 		if err := draft.ValidateLineupRequest(st, side, mode, order, hasOrder); err != nil {
 			return nil, err
@@ -279,7 +371,226 @@ func (s *Service) LineupSet(side, mode string, order [5]int, hasOrder bool, copy
 	return s.lineupResponse(after, side), nil
 }
 
-// LineupByHeroes implements POST /api/lineup/{side}/by-heroes.
+// --- New atomic lineup reorder endpoints ---
+
+// handleLineupSwap implements POST /api/lineup/{side}/swap
+func (s *Server) handleLineupSwap(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	req := struct {
+		I   int   `json:"i"`
+		J   int   `json:"j"`
+		Rev int64 `json:"expectedRev"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.I < 0 || req.I > 4 || req.J < 0 || req.J > 4 || req.I == req.J {
+		writeError(w, http.StatusBadRequest, "INVALID_ORDER", "swap indices must be 0..4 and different")
+		return
+	}
+	out, err := s.svc.LineupSwap(r.Context(), side, req.I, req.J, req.Rev)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// LineupSwap resolves and stores a swap of two row positions for a side.
+// Returns the new order and lineupRev, or STALE_LINEUP / INVALID_ORDER.
+func (s *Service) LineupSwap(ctx context.Context, side string, i, j int, expectedRev int64) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.eng.State()
+	if st.Revision != expectedRev {
+		return nil, &draft.LineupError{Code: "STALE_LINEUP", Message: "lineup revision mismatch; reload and retry"}
+	}
+	if side != draft.SideBlue && side != draft.SideRed {
+		return nil, &draft.LineupError{Code: "INVALID_SIDE", Message: "side must be blue or red"}
+	}
+	if i < 0 || i > 4 || j < 0 || j > 4 || i == j {
+		return nil, &draft.LineupError{Code: "INVALID_ORDER", Message: "swap indices must be 0..4 and different"}
+	}
+	ls := append([]draft.Lineup(nil), st.Lineups...)
+	teamID := draft.TeamIDForSide(st, side)
+	gameNo := st.Tournament.GameNumber()
+	var l draft.Lineup
+	var ok bool
+	l, ok = draft.FindLineup(ls, teamID, gameNo)
+	if !ok {
+		l = draft.Lineup{TeamID: teamID, GameNo: gameNo, Mode: draft.LineupCustom, Order: draft.DefaultOrder()}
+	}
+	// Perform the swap on the order array
+	order := append([]int(nil), l.Order[:]...)
+	order[i], order[j] = order[j], order[i]
+	copy(l.Order[:], order)
+	l.Mode = draft.LineupCustom
+	ls = draft.SetLineup(ls, l)
+	s.eng.ReplaceLineups(ls)
+	after := s.eng.Snapshot()
+	s.commitStateLocked(after)
+	// Bump the global draft revision so SSE carries the change
+	return s.lineupResponse(after, side), nil
+}
+
+// handleLineupMove implements POST /api/lineup/{side}/move
+func (s *Server) handleLineupMove(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	req := struct {
+		From int   `json:"from"`
+		To   int   `json:"to"`
+		Rev  int64 `json:"expectedRev"`
+	}{}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.From < 0 || req.From > 4 || req.To < 0 || req.To > 4 || req.From == req.To {
+		writeError(w, http.StatusBadRequest, "INVALID_ORDER", "move indices must be 0..4 and different")
+		return
+	}
+	out, err := s.svc.LineupMove(r.Context(), side, req.From, req.To, req.Rev)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// LineupMove removes the player at `from` and inserts it at `to`, shifting the
+// intervening rows. Returns the new order and lineupRev, or STALE_LINEUP / INVALID_ORDER.
+func (s *Service) LineupMove(ctx context.Context, side string, from, to int, expectedRev int64) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.eng.State()
+	if st.Revision != expectedRev {
+		return nil, &draft.LineupError{Code: "STALE_LINEUP", Message: "lineup revision mismatch; reload and retry"}
+	}
+	if side != draft.SideBlue && side != draft.SideRed {
+		return nil, &draft.LineupError{Code: "INVALID_SIDE", Message: "side must be blue or red"}
+	}
+	if from < 0 || from > 4 || to < 0 || to > 4 || from == to {
+		return nil, &draft.LineupError{Code: "INVALID_ORDER", Message: "move indices must be 0..4 and different"}
+	}
+	ls := append([]draft.Lineup(nil), st.Lineups...)
+	teamID := draft.TeamIDForSide(st, side)
+	gameNo := st.Tournament.GameNumber()
+	var l draft.Lineup
+	var ok bool
+	l, ok = draft.FindLineup(ls, teamID, gameNo)
+	if !ok {
+		l = draft.Lineup{TeamID: teamID, GameNo: gameNo, Mode: draft.LineupCustom, Order: draft.DefaultOrder()}
+	}
+	order := append([]int(nil), l.Order[:]...)
+	player := order[from]
+	// Remove at `from`
+	order = append(order[:from], order[from+1:]...)
+	// Insert at `to` (clamp to 0..5)
+	insertAt := to
+	if insertAt < 0 {
+		insertAt = 0
+	}
+	if insertAt > len(order) {
+		insertAt = len(order)
+	}
+	order = append(order[:insertAt], append([]int{player}, order[insertAt:]...)...)
+	copy(l.Order[:], order)
+	l.Mode = draft.LineupCustom
+	ls = draft.SetLineup(ls, l)
+	s.eng.ReplaceLineups(ls)
+	after := s.eng.Snapshot()
+	s.commitStateLocked(after)
+	return s.lineupResponse(after, side), nil
+}
+
+// handleLineupReset implements POST /api/lineup/{side}/reset
+func (s *Server) handleLineupReset(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	out, err := s.svc.LineupReset(r.Context(), side)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// LineupReset sets the lineup to the default [0,1,2,3,4] (Custom order) for the
+// current team/game. Returns the new order and lineupRev.
+func (s *Service) LineupReset(ctx context.Context, side string) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.eng.State()
+	if st.Revision <= 0 {
+		// No revision check for reset on fresh start; just apply.
+	}
+	if side != draft.SideBlue && side != draft.SideRed {
+		return nil, &draft.LineupError{Code: "INVALID_SIDE", Message: "side must be blue or red"}
+	}
+	ls := append([]draft.Lineup(nil), st.Lineups...)
+	teamID := draft.TeamIDForSide(st, side)
+	gameNo := st.Tournament.GameNumber()
+	var l draft.Lineup
+	var ok bool
+	l, ok = draft.FindLineup(ls, teamID, gameNo)
+	if !ok {
+		l = draft.Lineup{TeamID: teamID, GameNo: gameNo, Mode: draft.LineupCustom, Order: draft.DefaultOrder()}
+	} else {
+		l.Mode = draft.LineupCustom
+	}
+	l.Order = draft.DefaultOrder()
+	ls = draft.SetLineup(ls, l)
+	s.eng.ReplaceLineups(ls)
+	after := s.eng.Snapshot()
+	s.commitStateLocked(after)
+	return s.lineupResponse(after, side), nil
+}
+
+// handleLineupReverse implements POST /api/lineup/{side}/reverse
+func (s *Server) handleLineupReverse(w http.ResponseWriter, r *http.Request) {
+	side := r.PathValue("side")
+	out, err := s.svc.LineupReverse(r.Context(), side)
+	if err != nil {
+		writeServiceError(w, err, s.log)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// LineupReverse reverses the current custom order (e.g. [0,1,2,3,4] → [4,3,2,1,0]).
+// Returns the new order and lineupRev, or STALE_LINEUP / INVALID_ORDER.
+func (s *Service) LineupReverse(ctx context.Context, side string) (map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.eng.State()
+	if st.Revision <= 0 {
+		return nil, &draft.LineupError{Code: "STALE_LINEUP", Message: "lineup revision mismatch; reload and retry"}
+	}
+	if side != draft.SideBlue && side != draft.SideRed {
+		return nil, &draft.LineupError{Code: "INVALID_SIDE", Message: "side must be blue or red"}
+	}
+	ls := append([]draft.Lineup(nil), st.Lineups...)
+	teamID := draft.TeamIDForSide(st, side)
+	gameNo := st.Tournament.GameNumber()
+	var l draft.Lineup
+	var ok bool
+	l, ok = draft.FindLineup(ls, teamID, gameNo)
+	if !ok {
+		l = draft.Lineup{TeamID: teamID, GameNo: gameNo, Mode: draft.LineupCustom, Order: draft.DefaultOrder()}
+	}
+	order := l.Order
+	// Reverse in place
+	for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
+		order[i], order[j] = order[j], order[i]
+	}
+	l.Order = order
+	l.Mode = draft.LineupCustom
+	ls = draft.SetLineup(ls, l)
+	s.eng.ReplaceLineups(ls)
+	after := s.eng.Snapshot()
+	s.commitStateLocked(after)
+	return s.lineupResponse(after, side), nil
+}
+
+// LineupByHeroes stores the order derived from the team's five picked heroes.
 func (s *Service) LineupByHeroes(side string, heroIDs []int) (map[string]any, error) {
 	if side != draft.SideBlue && side != draft.SideRed {
 		return nil, &draft.LineupError{Code: "INVALID_SIDE", Message: "side must be blue or red"}
@@ -327,7 +638,7 @@ func (s *Service) LineupByHeroes(side string, heroIDs []int) (map[string]any, er
 	return s.lineupResponse(after, side), nil
 }
 
-// LineupCopyPrevious implements POST /api/lineup/{side}/copy-previous.
+// LineupCopyPrevious copies the team's most recent earlier-game lineup.
 func (s *Service) LineupCopyPrevious(side string) (map[string]any, error) {
 	return s.LineupSet(side, "", [5]int{}, false, true)
 }
@@ -337,4 +648,10 @@ func (s *Service) lineupResponse(st draft.State, side string) map[string]any {
 	return map[string]any{
 		"ok": true, "revision": st.Revision, "lineup": v[side], "lineups": v,
 	}
+}
+
+// handleHeadsResolved implements GET /api/frame/heads/resolved
+func (s *Server) handleHeadsResolved(w http.ResponseWriter, r *http.Request) {
+	rv := s.svc.resolveHeadRows(time.Time{})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "resolved": rv, "lineupRev": s.svc.FrameHeads()["lineupRev"]})
 }

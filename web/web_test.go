@@ -219,6 +219,7 @@ func TestDisplayOverlayHooksAndSettings(t *testing.T) {
 		"banReveal",
 		// Active-side chevrons (section E) and the swap slide.
 		"chevronWave",
+		"--chev-shift-mid: 14px",
 		"swapBlue",
 		"swapRed",
 		"chevronTowardCenter",
@@ -342,6 +343,8 @@ func TestFrameOverlayHooks(t *testing.T) {
 		"store.on('frame'",
 		"refetch",
 		"lastRev",
+		"lastStateRevision",
+		"state.revision !== lastStateRevision",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("frame.html is missing expected hook %q", want)
@@ -773,6 +776,7 @@ func TestControlPageSelfHostedAndSafe(t *testing.T) {
 		`id="ctlLineupRows"`,
 		`id="ctlLineupMode"`,
 		`id="ctlLineupApply"`,
+		`<option value="custom">Custom drag</option>`,
 		`PREVIEW VS IN-GAME`,
 		`id="ctlScrStarting"`,
 		`id="ctlScrBreak"`,
@@ -795,6 +799,12 @@ func TestControlPageSelfHostedAndSafe(t *testing.T) {
 	for i := range wantScripts {
 		if scan.refs[i] != wantScripts[i] {
 			t.Errorf("control.html script %d = %q, want %q", i, scan.refs[i], wantScripts[i])
+		}
+	}
+	controlJS := readEmbedded(t, "static/control.js")
+	for _, want := range []string{"Move player up", "Move player down", "moveLineupRow", "expectedRev: Number(store.state.revision)"} {
+		if !strings.Contains(controlJS, want) {
+			t.Errorf("control.js is missing lineup reorder hook %q", want)
 		}
 	}
 	if scan.inlineBytes != 0 {
@@ -848,6 +858,8 @@ func TestAdminFollowUpHooks(t *testing.T) {
 		"/api/jobs/", "/api/frame/contrast-report", "fitCoverToTargets", "COVER_INCOMPLETE",
 		"HIDDEN ON AIR", "frame-heads", "icon-fallback", "portraitMissing", "lineupKeepOrder",
 		"lineupHeroBadge", "setKeepLineupOrder", "setAutoHideHeadsSec", "setShowHeroBadge",
+		"Move player up", "Move player down", "expectedRev: Number(store.state.revision)",
+		"uploadRoleIcon", "api('POST', '/api/media'", "role-icon",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("admin.js is missing sixth-follow-up hook %q", want)
@@ -862,7 +874,8 @@ func TestAdminFollowUpHooks(t *testing.T) {
 		`id="frameCoverCard"`, `id="btnFrameFixContrast"`, `id="btnFrameFitCover"`,
 		`id="btnFrameApplyCover"`, `id="frameLineupCard"`, `id="btnHeadsBlue"`, `id="btnHeadsRed"`,
 		`id="btnHeadsBoth"`, `id="hkBlue"`, `id="btnSaveHotkeys"`, `id="lineupPreview"`,
-		`id="lineupRows"`, `id="heroAvatarImg"`, `href="/control"`,
+		`id="lineupRows"`, `<option value="custom">Custom drag</option>`, `id="heroAvatarImg"`, `href="/control"`,
+		"replacement file on an individual role row",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html is missing sixth-follow-up element %q", want)

@@ -5,7 +5,7 @@
   var HOTKEY_KEY = 'mlbb-draft.hotkeys';
   var store = new DraftKit.Store();
   var heads = { visible: { blue: false, red: false }, hideAt: 0, loaded: false };
-  var ui = { side: 'blue', key: '', mode: 'draft', draft: null, heroOrder: [], dragFrom: -1, busy: false };
+  var ui = { side: 'blue', key: '', mode: 'custom', draft: null, heroOrder: [], dragFrom: -1, busy: false };
   var clockTimer = 0;
 
   function $(id) { return document.getElementById(id); }
@@ -264,7 +264,7 @@
     for (var i = 0; i < list.length; i++) {
       if (list[i] && list[i].teamId === tid && Number(list[i].gameNo) === gameNo) return list[i];
     }
-    return { teamId: tid, gameNo: gameNo, mode: 'draft', order: [0, 1, 2, 3, 4] };
+    return { teamId: tid, gameNo: gameNo, mode: 'custom', order: [0, 1, 2, 3, 4] };
   }
 
   function pickFor(st, side, pi) {
@@ -292,7 +292,7 @@
   }
 
   function effectiveOrder(st, side, rec) {
-    var mode = rec.mode || 'draft';
+    var mode = rec.mode || 'custom';
     if (mode === 'player') return [0, 1, 2, 3, 4];
     if (mode === 'lane') return laneOrder(st, side);
     if (mode === 'custom' && Array.isArray(rec.order) && rec.order.length === 5) return rec.order.slice();
@@ -317,7 +317,8 @@
   function rowKey(st, side, rec) {
     var picks = ((st.draft && st.draft.picks && st.draft.picks[side]) || []);
     var sig = picks.map(function (l) { return l ? (l.slot + ':' + l.playerIndex + ':' + (l.heroId || 0)) : ''; }).join(',');
-    return side + '|' + rec.teamId + '|' + rec.gameNo + '|' + (rec.mode || 'draft') + '|' + sig;
+    return side + '|' + rec.teamId + '|' + rec.gameNo + '|' + (rec.mode || 'custom') + '|' +
+      JSON.stringify(rec.order || []) + '|' + JSON.stringify(rec.heroes || []) + '|' + sig;
   }
 
   function mountThumb(box, url, fbText) {
@@ -348,7 +349,7 @@
     if (ui.key !== key || !ui.draft) {
       ui.key = key;
       ui.draft = effectiveOrder(st, side, rec);
-      ui.mode = rec.mode || 'draft';
+      ui.mode = rec.mode || 'custom';
       var picked = pickedHeroes(st, side);
       ui.heroOrder = picked.map(function (l) { return Number(l.heroId); });
       while (ui.heroOrder.length < 5) ui.heroOrder.push(0);
@@ -394,6 +395,22 @@
         if (hiddenOnAir) rowEl.classList.add('ghost-on-air');
         rowEl.appendChild(el('span', 'lineup-grip', canDrag ? '⋮⋮' : '·'));
         rowEl.appendChild(el('span', 'lineup-num', String(rowIdx + 1)));
+        var btns = el('div', 'lineup-btns');
+        var up = el('button', 'btn btn-ghost btn-sm', '↑');
+        up.type = 'button';
+        up.setAttribute('aria-label', 'Move player up');
+        up.title = 'Move player up';
+        up.disabled = rowIdx === 0;
+        up.addEventListener('click', function () { moveLineupRow(side, rowIdx, -1); });
+        var down = el('button', 'btn btn-ghost btn-sm', '↓');
+        down.type = 'button';
+        down.setAttribute('aria-label', 'Move player down');
+        down.title = 'Move player down';
+        down.disabled = rowIdx === 4;
+        down.addEventListener('click', function () { moveLineupRow(side, rowIdx, 1); });
+        btns.appendChild(up);
+        btns.appendChild(down);
+        rowEl.appendChild(btns);
         var head = el('div', 'lineup-head');
         mountThumb(head, p.headImg || p.img || '', initials(p.name));
         if (hero) {
@@ -443,6 +460,24 @@
         host.appendChild(rowEl);
       })(row);
     }
+  }
+
+  function moveLineupRow(side, from, delta) {
+    if (ui.busy || !store.state) return;
+    var to = from + delta;
+    if (to < 0 || to > 4) return;
+    ui.busy = true;
+    api('POST', '/api/lineup/' + side + '/move', {
+      from: from, to: to, expectedRev: Number(store.state.revision) || 0
+    }).then(function (res) {
+      ui.key = '';
+      return waitRevision(res && res.revision).then(function () {
+        if (store.state) renderLineup(store.state);
+        toast('Lineup reordered', 'ok');
+      });
+    }).catch(fail).then(function () {
+      ui.busy = false;
+    });
   }
 
   function renderByHeroes(st, side, host, hiddenOnAir) {

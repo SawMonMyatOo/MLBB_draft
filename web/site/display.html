@@ -266,12 +266,16 @@
       --chev-color: var(--blue);
       --chev-glow: rgba(90, 171, 255, .55);
       --chev-cycle: 1.2s;
+      --chev-shift-mid: -14px;
+      --chev-shift-end: -28px;
     }
 
     .chevrons.red {
       --chev-dir: 1;
       --chev-color: var(--red);
       --chev-glow: rgba(255, 90, 90, .55);
+      --chev-shift-mid: 14px;
+      --chev-shift-end: 28px;
     }
 
     /* Mirror mode (operator preference): each cluster points toward the
@@ -347,17 +351,17 @@
     @keyframes chevronWave {
       0% {
         opacity: .15;
-        transform: scaleX(var(--chev-dir)) translateX(0);
+        transform: translateX(0) scaleX(var(--chev-dir));
       }
 
       50% {
         opacity: 1;
-        transform: scaleX(var(--chev-dir)) translateX(calc(-14px * var(--chev-dir)));
+        transform: translateX(var(--chev-shift-mid)) scaleX(var(--chev-dir));
       }
 
       100% {
         opacity: .15;
-        transform: scaleX(var(--chev-dir)) translateX(calc(-28px * var(--chev-dir)));
+        transform: translateX(var(--chev-shift-end)) scaleX(var(--chev-dir));
       }
     }
 

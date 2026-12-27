@@ -193,6 +193,7 @@ var root = document.getElementById('root');
 var store = new DraftKit.Store();
 var payload = null, state = null, fontsReady = false, queued = false, painted = false;
 var lastRev = -1, lastGameKey = '', prepSeq = 0, casterTimer = 0, uid = 0, prevConn = false;
+var refetchSeq = 0, lastStateRevision = -1;
 var images = {}, headKeys = {}, lastScores = { blue: -1, red: -1 }, winAnim = { blue: -1, red: -1 };
 var headRefs = {}, headAnims = {}, headsState = { visible: { blue: false, red: false }, seq: -1, init: false };
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -406,7 +407,10 @@ scheduleCasterTimer();
 prep();
 }
 function refetch() {
-fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
+var seq = ++refetchSeq;
+fetch('/api/frame', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error(r.status); return r.json(); })
+.then(function (p) { if (seq === refetchSeq) applyPayload(p); })
+.catch(function (err) { if (seq === refetchSeq) console.error('[Frame] refresh failed', err); });
 }
 function addGrad(s, defs, grad, prof, w, h, userSpace) {
 var id = 'g' + (++uid);
@@ -1257,7 +1261,7 @@ return document.fonts.load(f).catch(function () { });
 store.on('frame', applyPayload);
 store.on('frame-heads', applyHeadsEvent);
 store.on('update', function () {
-if (store.state) { state = store.state; prep(); }
+if (store.state) { state = store.state; prep(); if (state.revision !== lastStateRevision) { lastStateRevision = state.revision; refetch(); } }
 });
 store.on('connection', function (info) {
 if (info && info.connected) {
@@ -1265,7 +1269,7 @@ if (prevConn) refetch();
 prevConn = true;
 }
 });
-fetch('/api/frame', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(applyPayload).catch(function () { });
+refetch();
 fontsDone().then(function () { fontsReady = true; prep(); });
 store.start();
 })();

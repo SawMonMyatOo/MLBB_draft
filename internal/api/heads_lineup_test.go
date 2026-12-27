@@ -333,8 +333,7 @@ func TestLineupModesErrorsAndByHeroes(t *testing.T) {
 	if code != 400 {
 		t.Fatalf("bad side = %d %s", code, b)
 	}
-	// Return to Draft order before the draft starts so the completed draft's
-	// default lineup is Draft order.
+	// Explicitly select Draft order before the draft starts.
 	if code, b := putLineup(t, env, "tok", "blue", map[string]any{"mode": "draft"}); code != 200 {
 		t.Fatalf("draft mode before start = %d %s", code, b)
 	}
@@ -449,6 +448,28 @@ func TestLineupModesErrorsAndByHeroes(t *testing.T) {
 	}
 }
 
+func TestLineupMoveMakesCustomAdjacentSwap(t *testing.T) {
+	env := newTestEnv(t, "tok", 5)
+	defer env.cleanup()
+
+	initial := frameLineups(t, env)["blue"]
+	if initial.Mode != draft.LineupCustom || initial.Order != [5]int{0, 1, 2, 3, 4} {
+		t.Fatalf("new lineup default = %+v, want custom [0 1 2 3 4]", initial)
+	}
+	if code, b := putLineup(t, env, "tok", "blue", map[string]any{"mode": "draft"}); code != 200 {
+		t.Fatalf("set draft mode = %d %s", code, b)
+	}
+	resp, b := doJSON(t, http.MethodPost, env.ts.URL+"/api/lineup/blue/move", "tok",
+		map[string]any{"from": 0, "to": 1, "expectedRev": env.svc.Read().Revision})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("move row = %d %s", resp.StatusCode, b)
+	}
+	got := decodeLineup(t, b).Lineup
+	if got.Mode != draft.LineupCustom || got.Order != [5]int{1, 0, 2, 3, 4} {
+		t.Fatalf("adjacent move = %+v, want custom [1 0 2 3 4]", got)
+	}
+}
+
 func TestLineupFollowsTeamSwapAndResetsNextGame(t *testing.T) {
 	env := newTestEnv(t, "tok", 5)
 	base := env.ts.URL
@@ -502,10 +523,10 @@ func TestLineupFollowsTeamSwapAndResetsNextGame(t *testing.T) {
 	if ls["blue"].GameNo != 2 || ls["red"].GameNo != 2 {
 		t.Fatalf("next game lineup gameNo = %+v", ls)
 	}
-	if ls["blue"].Mode != draft.LineupDraft || ls["blue"].Order != [5]int{0, 1, 2, 3, 4} {
+	if ls["blue"].Mode != draft.LineupCustom || ls["blue"].Order != [5]int{0, 1, 2, 3, 4} {
 		t.Fatalf("blue lineup not reset on next game: %+v", ls["blue"])
 	}
-	if ls["red"].Mode != draft.LineupDraft || ls["red"].Order != [5]int{0, 1, 2, 3, 4} {
+	if ls["red"].Mode != draft.LineupCustom || ls["red"].Order != [5]int{0, 1, 2, 3, 4} {
 		t.Fatalf("red lineup not reset on next game: %+v", ls["red"])
 	}
 
@@ -557,14 +578,14 @@ func TestLineupFollowsTeamSwapAndResetsNextGame(t *testing.T) {
 	if ls["red"].GameNo != 0 || ls["red"].Mode != draft.LineupCustom || ls["red"].Order != [5]int{2, 0, 1, 4, 3} {
 		t.Fatalf("keepLineupOrder did not carry red lineup across reset: %+v", ls["red"])
 	}
-	// Without keepLineupOrder, Reset returns to Draft order.
+	// Without keepLineupOrder, Reset returns to the default Custom order.
 	resp, b = doJSON(t, http.MethodPatch, base+"/api/settings", "tok", map[string]any{"keepLineupOrder": false})
 	if resp.StatusCode != 200 {
 		t.Fatalf("keepLineupOrder off = %d %s", resp.StatusCode, b)
 	}
 	doJSON(t, http.MethodPost, base+"/api/draft/reset", "tok", nil)
 	ls = frameLineups(t, env)
-	if ls["red"].Mode != draft.LineupDraft || ls["red"].Order != [5]int{0, 1, 2, 3, 4} {
-		t.Fatalf("reset without keep should default to draft order: %+v", ls["red"])
+	if ls["red"].Mode != draft.LineupCustom || ls["red"].Order != [5]int{0, 1, 2, 3, 4} {
+		t.Fatalf("reset without keep should default to custom order: %+v", ls["red"])
 	}
 }

@@ -941,6 +941,9 @@ existing `data/` folder to exercise the migration.
      `roam.png` (+ hero roles) → they become `uploaded`, unknown files are listed as
      skipped, invalid images leave the fallback, a malicious SVG is rejected and does not
      replace the bundled icon. Uploaded icons are ≤ 12 KB WebP (or sanitized SVG).
+   - [ ] Upload an individual image from a role row; it appears in the Roles media folder,
+     becomes that role's uploaded icon immediately, and remains selectable from the folder
+     after a page reload.
    - [ ] Run **Check heroes** against the official source: discovered icons show as
      `imported`; an operator upload for the same role still wins, and clearing the upload
      falls back to imported, then bundled. README note about Moonton asset permissions
@@ -1135,8 +1138,9 @@ tournament line:
   ghosted at 50% with a dashed outline and a `HIDDEN ON AIR` chip (admin-only; not in
   `/frame`). The hero badge is always shown in admin preview; turn “Hero badge on air”
   off and confirm the OBS frame renders heads without badges, then on and confirm badges.
-- [ ] Lineup modes: Draft order (default) follows pick lock `PlayerIndex`; Player number
-  is 1–5; Lane order is EXP/Jungle/Mid/Gold/Roam; Custom drag reorders rows and saves
+- [ ] Lineup modes: Custom drag (default) starts in player-number order; Draft order
+  follows pick lock `PlayerIndex`; Player number is 1–5; Lane order is
+  EXP/Jungle/Mid/Gold/Roam; Custom drag reorders rows and saves
   `{"mode":"custom","order":[…]}`; By in-game heroes lists only that team's five locked
   picks, disables already-used heroes, and POSTs `heroIds` (the server derives order).
   Try before all 5 picks → 409 `DRAFT_INCOMPLETE`; try a non-picked hero → 409
@@ -1147,8 +1151,12 @@ tournament line:
   game” copies the latest earlier-game lineup for the team into the current game.
 - [ ] `/control`: requires admin login when `ADMIN_TOKEN` is set (redirects to `/login`),
   shows large-touch Blue/Red/Both toggles with live state, hotkey config, compact lineup
-  with drag/ghost/chip and Apply/Copy previous, and a draft snapshot line. State stays in
-  sync with admin and OBS via SSE.
+  with drag/up/down/ghost/chip and Apply/Copy previous, and a draft snapshot line. State
+  stays in sync with admin and OBS via SSE.
+- [ ] In Display Settings, turn “Chevrons point to centre” on and off; the acting-side
+  arrows reverse direction live and the preference survives a reload. Publishing or
+  applying frame/lineup changes refreshes the `/frame` overlay without manually reloading
+  its browser source.
 
 ### 5. Quick search reset
 - [ ] Type `fre` in Quick Ban/Pick → `Freya` appears. Confirm a pick: after the success

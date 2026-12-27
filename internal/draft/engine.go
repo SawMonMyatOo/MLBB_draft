@@ -321,7 +321,7 @@ func (e *Engine) resetLocked() {
 	d.History = []HistoryEntry{}
 	d.Timer = TimerState{Phase: "idle"}
 	d.OT = map[string]int64{}
-	// Lineups reset to Draft order for the new/current game unless "Keep
+	// Lineups reset to Custom order for the new/current game unless "Keep
 	// lineup order" is ticked, in which case the team's latest earlier-game
 	// order is copied forward and replaces any record for this game. Other
 	// games' records stay so "Copy from previous game" still works.
